@@ -16,21 +16,27 @@ func TestParseQuery(t *testing.T) {
 		wantErr bool
 	}{
 		{in: "", want: Query{}},
-		{in: "a b,c/d -x,y -z", want: Query{
+		{in: "-T a -T b,c/d -X -T x,y -T z", want: Query{
 			Include: []Filter{{FieldTag, []string{"a"}}, {FieldTag, []string{"b", "c/d"}}},
 			Exclude: []Filter{{FieldTag, []string{"x", "y"}}, {FieldTag, []string{"z"}}},
 		}},
-		{in: "title:Foo,bar id:202603 -link:20260328-1-slug", want: Query{
-			Include: []Filter{{FieldTitle, []string{"foo", "bar"}}, {FieldID, []string{"202603"}}},
+		{in: `-t "Foo  Bar, baz" -i 202603 -X -L 20260328-1-slug`, want: Query{
+			Include: []Filter{{FieldTitle, []string{"Foo Bar", "baz"}}, {FieldID, []string{"202603"}}},
 			Exclude: []Filter{{FieldLink, []string{"20260328-1"}}},
 		}},
-		{in: "a/", want: Query{Include: []Filter{{FieldTag, []string{"a"}}}}},
-		{in: "a, b", wantErr: true},
-		{in: "title:", wantErr: true},
-		{in: "title:!", wantErr: true},
-		{in: "--a", wantErr: true},
-		{in: "a,title:b", wantErr: true},
-		{in: "-", wantErr: true},
+		{in: `-t "it's" -t 'say "hi"' -T title:x`, want: Query{Include: []Filter{
+			{FieldTitle, []string{"it's"}}, {FieldTitle, []string{`say "hi"`}}, {FieldTag, []string{"title:x"}},
+		}}},
+		{in: "-T a/", want: Query{Include: []Filter{{FieldTag, []string{"a"}}}}},
+		{in: "-T a, b", wantErr: true},
+		{in: "-T 'a b'", wantErr: true},
+		{in: "-T", wantErr: true},
+		{in: "-T -X -T a", wantErr: true},
+		{in: "-T a -X", wantErr: true},
+		{in: "-t !", wantErr: true},
+		{in: `-t "open`, wantErr: true},
+		{in: "-T a -json", wantErr: true},
+		{in: "todo/item", wantErr: true},
 	}
 	for _, tt := range tests {
 		got, err := ParseQuery(tt.in)
@@ -47,8 +53,26 @@ func TestParseQuery(t *testing.T) {
 	}
 }
 
+func TestQueryString(t *testing.T) {
+	tests := []struct{ in, want string }{
+		{"-T a/b,c -X -L 20260328-1", "-T a/b,c -X -L 20260328-1"},
+		{"-t 'loop engineering'", `-t "loop engineering"`},
+		{`-t "it's #1"`, `-t "it's #1"`},
+		{`-t '$5 "deal"'`, `-t '$5 "deal"'`},
+	}
+	for _, tt := range tests {
+		q, err := ParseQuery(tt.in)
+		if err != nil {
+			t.Fatalf("ParseQuery(%q) err = %v", tt.in, err)
+		}
+		if got := q.String(); got != tt.want {
+			t.Errorf("ParseQuery(%q).String() = %q, want %q", tt.in, got, tt.want)
+		}
+	}
+}
+
 func TestQueryMatch(t *testing.T) {
-	const board = "todo/item todo/status/doing,todo/status/new -todo/hidden"
+	const board = "-T todo/item -T todo/status/doing,todo/status/new -X -T todo/hidden"
 	tests := []struct {
 		query string
 		tags  []string
@@ -59,10 +83,10 @@ func TestQueryMatch(t *testing.T) {
 		{board, []string{"todo/item", "todo/status/done"}, false},
 		{board, []string{"todo/status/new"}, false},
 		{board, []string{"todo/item", "todo/status/new", "todo/hidden/x"}, false},
-		{"todo", []string{"todo/item"}, true},
-		{"todo", []string{"todos"}, false},
-		{"todo/item", []string{"todo"}, false},
-		{"-todo", nil, true},
+		{"-T todo", []string{"todo/item"}, true},
+		{"-T todo", []string{"todos"}, false},
+		{"-T todo/item", []string{"todo"}, false},
+		{"-X -T todo", nil, true},
 		{"", nil, true},
 	}
 	for _, tt := range tests {
@@ -87,24 +111,25 @@ func TestQueryMatchFields(t *testing.T) {
 		query string
 		want  bool
 	}{
-		{"title:loop", true},
-		{"title:engineering-the", true},
-		{"title:the-loop", false},
-		{"title:nope,PRINCIPLES", true},
-		{"title:loop title:nope", false},
-		{"id:20260328-10", true},
-		{"id:20260328-10-loop-engineering", true},
-		{"id:20260328-1", false},
-		{"id:202603", true},
-		{"id:202604", false},
-		{"link:20260101-1", true},
-		{"link:20260101-2", false},
-		{"link:20260328-10", false},
-		{"link:20260102-1-docs/a.pdf", true},
-		{"a title:loop link:20260101-1", true},
-		{"a -title:loop", false},
-		{"a -title:nope -link:20260101-9", true},
-		{"a -title:nope -link:20260101-1", false},
+		{"-t loop", true},
+		{"-t 'Engineering, nope'", true},
+		{"-t 'engineering: the'", true},
+		{"-t 'the loop'", false},
+		{"-t nope,PRINCIPLES", true},
+		{"-t loop -t nope", false},
+		{"-i 20260328-10", true},
+		{"-i 20260328-10-loop-engineering", true},
+		{"-i 20260328-1", false},
+		{"-i 202603", true},
+		{"-i 202604", false},
+		{"-L 20260101-1", true},
+		{"-L 20260101-2", false},
+		{"-L 20260328-10", false},
+		{"-L 20260102-1-docs/a.pdf", true},
+		{"-T a -t loop -L 20260101-1", true},
+		{"-T a -X -t loop", false},
+		{"-T a -X -t nope -L 20260101-9", true},
+		{"-T a -X -t nope -L 20260101-1", false},
 	}
 	for _, tt := range tests {
 		q, err := ParseQuery(tt.query)
@@ -238,12 +263,12 @@ func TestUpdateSearchNotes(t *testing.T) {
 	idDir := filepath.Join(baseDir, "notes", "by", "id")
 	writeTestNote(t, idDir, "20260101-1-x.md", "---\ntitle: X\ntags: a\n---\n")
 
-	const head = "---\ntitle: S\ntags: a\nsearch:   'a' # comment\nsearch-format: list\nsearch-columns: tags\n---\nBefore\n" + searchBlockBegin + "\n"
+	const head = "---\ntitle: S\ntags: a\nsearch:   '-T a' # comment\nsearch-format: list\nsearch-columns: tags\n---\nBefore\n" + searchBlockBegin + "\n"
 	const tail = searchBlockEnd + "\nAfter\n\n"
 	writeTestNote(t, idDir, "20260101-2-s.md", head+"old\n"+tail)
-	const noMarkers = "---\ntitle: Plain\nsearch: a\n---\nBody\n"
+	const noMarkers = "---\ntitle: Plain\nsearch: -T a\n---\nBody\n"
 	writeTestNote(t, idDir, "20260101-3-plain.md", noMarkers)
-	writeTestNote(t, idDir, "20260101-4-bad.md", "---\ntitle: Bad\nsearch: a\n---\n"+searchBlockBegin+"\nkeep\n")
+	writeTestNote(t, idDir, "20260101-4-bad.md", "---\ntitle: Bad\nsearch: -T a\n---\n"+searchBlockBegin+"\nkeep\n")
 
 	read := func(name string) string {
 		t.Helper()
@@ -288,10 +313,10 @@ func TestUpdateSearchNotes(t *testing.T) {
 func TestScanNotesReportsInvalidSearches(t *testing.T) {
 	baseDir := t.TempDir()
 	idDir := filepath.Join(baseDir, "notes", "by", "id")
-	writeTestNote(t, idDir, "20260101-1-s.md", "---\ntitle: S\nsearch: a\n---\n")
-	writeTestNote(t, idDir, "20260101-2-s.md", "---\ntitle: S\nsearch: b\n---\n")
+	writeTestNote(t, idDir, "20260101-1-s.md", "---\ntitle: S\nsearch: -T a\n---\n")
+	writeTestNote(t, idDir, "20260101-2-s.md", "---\ntitle: S\nsearch: -T b\n---\n")
 	writeTestNote(t, idDir, "20260101-3-empty.md", "---\ntitle: Empty\nsearch:\n---\n")
-	writeTestNote(t, idDir, "20260101-4-format.md", "---\ntitle: Format\nsearch: a\nsearch-format: pie\n---\n")
+	writeTestNote(t, idDir, "20260101-4-format.md", "---\ntitle: Format\nsearch: -T a\nsearch-format: pie\n---\n")
 
 	report, err := ScanNotes(baseDir)
 	if err != nil {
@@ -316,7 +341,7 @@ func TestScanNotesReportsInvalidSearches(t *testing.T) {
 }
 
 func TestCreateNoteRejectsInvalidSearch(t *testing.T) {
-	_, _, err := CreateNote(t.TempDir(), strings.NewReader("---\nsearch: a, b\n---\n"), PrepareOptions{}, false)
+	_, _, err := CreateNote(t.TempDir(), strings.NewReader("---\nsearch: old/style\n---\n"), PrepareOptions{}, false)
 	if err == nil {
 		t.Error("CreateNote() err = <nil>, want error")
 	}

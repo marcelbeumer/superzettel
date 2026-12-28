@@ -164,7 +164,7 @@ Any note with a `search` field is a saved search:
 ```
 ---
 title: Todo board
-search: todo/item todo/status/doing,todo/status/new -todo/hidden
+search: -T todo/item -T todo/status/doing,todo/status/new -X -T todo/hidden
 search-columns: tags
 search-format: table
 ---
@@ -175,9 +175,10 @@ My own text.
 <!-- search:end -->
 ```
 
-- **search** -- the query: spaces mean AND, commas mean OR (no spaces around
-  them), a leading `-` excludes. Terms are tags, unless they start with `title:`,
-  `id:` or `link:`, as in `bookmark title:loop-engineering -link:20260328-1`
+- **search** -- the filters, written exactly as on the command line: `-T`, `-t`,
+  `-i`, `-L` and `-X`. Quote values with spaces: `-t "loop engineering"`. If a
+  value contains `: ` or ` #`, YAML needs quotes around the whole line too:
+  `search: '-t "loop: engineering"'`
 - **search-columns** -- extra frontmatter fields to show (optional)
 - **search-format** -- `table` (default) or `list`
 

@@ -18,7 +18,7 @@ func TestRebuildSymlinksCreatesBacklinks(t *testing.T) {
 	writeTestNote(t, idDir, "20260101-3-slug.md", "[[20260101-1-target]] [[20260101-2]]")
 	writeTestNote(t, idDir, "20260101-4-other.md", "[[20260101-99]] [[20260101-1-docs]] [[20260101-1-docs/a.pdf]]")
 	writeTestNote(t, idDir, "20260101-10-search.md",
-		"---\ntitle: Search\nsearch: a\n---\n[[20260101-3]]\n"+searchBlockBegin+"\n- [[20260101-1]] Target\n"+searchBlockEnd+"\n")
+		"---\ntitle: Search\nsearch: -T a\n---\n[[20260101-3]]\n"+searchBlockBegin+"\n- [[20260101-1]] Target\n"+searchBlockEnd+"\n")
 	writeTestNote(t, filepath.Join(baseDir, "files", "20260101-1-docs"), "a.pdf", "")
 
 	rebuild := func() map[string][]string {

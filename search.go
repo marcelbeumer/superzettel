@@ -3,12 +3,15 @@ package gonotes
 import (
 	"cmp"
 	"errors"
+	"flag"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 )
 
 // Frontmatter keys that turn a note into a saved search.
@@ -53,45 +56,43 @@ func NewFilter(field, values string) (Filter, error) {
 		case FieldTag:
 			v = strings.Trim(v, "/")
 		case FieldTitle:
-			// Titles are compared as slugs, which also keeps spaces out
-			// of the query syntax.
-			v = slugify(v)
+			v = oneLine(v)
 		case FieldID, FieldLink:
 			v = linkTargetID(v)
 		default:
 			return Filter{}, fmt.Errorf("unknown search field %q", field)
 		}
-		if v == "" {
+		if v == "" || field == FieldTitle && slugify(v) == "" {
 			return Filter{}, fmt.Errorf("empty %s in %q", field, values)
 		}
-		if strings.ContainsAny(v, " \t\r\n") {
+		if field != FieldTitle && strings.ContainsAny(v, " \t\r\n") {
 			return Filter{}, fmt.Errorf("invalid %s %q: contains spaces", field, v)
 		}
-		if prefix, _ := cutField(v); field == FieldTag && (prefix != FieldTag || strings.HasPrefix(v, "-")) {
-			return Filter{}, fmt.Errorf("invalid tag %q: has a special meaning in queries", v)
+		if strings.HasPrefix(v, "-") {
+			// Most likely a flag following one that lacks its value.
+			return Filter{}, fmt.Errorf("invalid %s %q: starts with a dash", field, v)
 		}
 		f.Values = append(f.Values, v)
 	}
 	return f, nil
 }
 
-// cutField splits a query term such as "title:foo" into its field and values.
-func cutField(term string) (field, values string) {
-	for _, field := range []string{FieldTitle, FieldID, FieldLink} {
-		if values, ok := strings.CutPrefix(term, field+":"); ok {
-			return field, values
-		}
-	}
-	return FieldTag, term
+// filterFlags are the command line flags for each field.
+var filterFlags = []struct{ name, field, usage string }{
+	{"T", FieldTag, "filter by `tag`, including the tags below it"},
+	{"t", FieldTitle, "filter by `text` in the title"},
+	{"i", FieldID, "filter by `id`, or the start of one (202603)"},
+	{"L", FieldLink, "filter by notes that link to `id`"},
 }
 
-// String returns f in the syntax accepted by ParseQuery.
+// String returns f as a command line flag with its value.
 func (f Filter) String() string {
-	values := strings.Join(f.Values, ",")
-	if f.Field == FieldTag {
-		return values
+	for _, ff := range filterFlags {
+		if ff.field == f.Field {
+			return "-" + ff.name + " " + quoteArg(strings.Join(f.Values, ","))
+		}
 	}
-	return f.Field + ":" + values
+	return ""
 }
 
 // Match reports whether note matches any of the values of f.
@@ -103,7 +104,7 @@ func (f Filter) Match(note *Note) bool {
 				return tag == v || strings.HasPrefix(tag, v+"/")
 			})
 		case FieldTitle:
-			return strings.Contains(note.Slug, v)
+			return strings.Contains(note.Slug, slugify(v))
 		case FieldID:
 			if reIDPrefix.MatchString(v) {
 				return note.ID == v // so that 20260328-1 doesn't match 20260328-10
@@ -125,24 +126,109 @@ type Query struct {
 	Exclude []Filter
 }
 
-// ParseQuery parses a query string such as "todo/item a,b title:foo -hidden".
-// Spaces mean AND, commas mean OR and a leading dash excludes. Terms match tags
-// unless prefixed with "title:", "id:" or "link:".
-func ParseQuery(s string) (Query, error) {
+// QueryFlags defines the filter flags on fs. The returned function gives the
+// resulting query and must be called after parsing.
+func QueryFlags(fs *flag.FlagSet) func() (Query, error) {
 	var q Query
-	for _, term := range strings.Fields(s) {
-		rest, exclude := strings.CutPrefix(term, "-")
-		f, err := NewFilter(cutField(rest))
-		if err != nil {
-			return Query{}, fmt.Errorf("parse query: %w", err)
+	excluding := false
+	for _, ff := range filterFlags {
+		fs.Func(ff.name, ff.usage, func(v string) error {
+			f, err := NewFilter(ff.field, v)
+			if err != nil {
+				return err
+			}
+			if excluding {
+				q.Exclude = append(q.Exclude, f)
+			} else {
+				q.Include = append(q.Include, f)
+			}
+			return nil
+		})
+	}
+	fs.BoolFunc("X", "exclude: all filters after this flag must not match", func(string) error {
+		excluding = true
+		return nil
+	})
+	return func() (Query, error) {
+		if excluding && len(q.Exclude) == 0 {
+			return Query{}, errors.New("-X must be followed by the filters to exclude, such as -X -T tag")
 		}
-		if exclude {
-			q.Exclude = append(q.Exclude, f)
-		} else {
-			q.Include = append(q.Include, f)
-		}
+		return q, nil
+	}
+}
+
+// ParseQuery parses a query written as command line flags, such as
+// `-T todo/item -t "some title" -X -T todo/hidden`.
+func ParseQuery(s string) (Query, error) {
+	args, err := splitArgs(s)
+	if err != nil {
+		return Query{}, fmt.Errorf("parse query: %w", err)
+	}
+	fs := flag.NewFlagSet("query", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	query := QueryFlags(fs)
+	if err := fs.Parse(args); err != nil {
+		// Not wrapped, as callers treat flag.ErrHelp as a request for help.
+		return Query{}, fmt.Errorf("parse query: %v", err)
+	}
+	q, err := query()
+	if err != nil {
+		return Query{}, fmt.Errorf("parse query: %w", err)
+	}
+	if fs.NArg() > 0 {
+		return Query{}, fmt.Errorf("parse query: unexpected %q, filters need a flag such as -T", fs.Arg(0))
 	}
 	return q, nil
+}
+
+// splitArgs splits s into arguments like a shell does, supporting single and
+// double quotes but no escapes.
+func splitArgs(s string) ([]string, error) {
+	var args []string
+	var arg strings.Builder
+	var quote rune
+	inArg := false
+	for _, r := range s {
+		switch {
+		case quote != 0 && r == quote:
+			quote = 0
+		case quote != 0:
+			arg.WriteRune(r)
+		case r == '\'' || r == '"':
+			quote = r
+			inArg = true
+		case unicode.IsSpace(r):
+			if inArg {
+				args = append(args, arg.String())
+				arg.Reset()
+				inArg = false
+			}
+		default:
+			arg.WriteRune(r)
+			inArg = true
+		}
+	}
+	if quote != 0 {
+		return nil, fmt.Errorf("missing closing %c", quote)
+	}
+	if inArg {
+		args = append(args, arg.String())
+	}
+	return args, nil
+}
+
+// quoteArg quotes s, if needed, for splitArgs and shells.
+func quoteArg(s string) string {
+	const safe = "/,.:_-+@%"
+	if !strings.ContainsFunc(s, func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r) && !strings.ContainsRune(safe, r)
+	}) {
+		return s
+	}
+	if !strings.ContainsAny(s, "\"$`\\!") { // special within double quotes in shells
+		return `"` + s + `"`
+	}
+	return "'" + strings.ReplaceAll(s, "'", `'"'"'`) + "'"
 }
 
 // IsEmpty reports whether q has no conditions.
@@ -156,8 +242,11 @@ func (q Query) String() string {
 	for _, f := range q.Include {
 		terms = append(terms, f.String())
 	}
+	if len(q.Exclude) > 0 {
+		terms = append(terms, "-X")
+	}
 	for _, f := range q.Exclude {
-		terms = append(terms, "-"+f.String())
+		terms = append(terms, f.String())
 	}
 	return strings.Join(terms, " ")
 }

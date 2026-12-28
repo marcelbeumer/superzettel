@@ -335,32 +335,7 @@ func printScanErrors(errs []gonotes.ScanError) {
 func runSearch(args []string, w io.Writer) error {
 	fs := flag.NewFlagSet("search", flag.ContinueOnError)
 
-	// Filter flags add to the query in the order given: those after -X exclude.
-	var query gonotes.Query
-	excluding := false
-	filterFlag := func(name, field, usage string) {
-		fs.Func(name, usage, func(v string) error {
-			f, err := gonotes.NewFilter(field, v)
-			if err != nil {
-				return err
-			}
-			if excluding {
-				query.Exclude = append(query.Exclude, f)
-			} else {
-				query.Include = append(query.Include, f)
-			}
-			return nil
-		})
-	}
-	filterFlag("T", gonotes.FieldTag, "filter by `tag`, including the tags below it")
-	filterFlag("t", gonotes.FieldTitle, "filter by `text` in the title")
-	filterFlag("i", gonotes.FieldID, "filter by `id`, or the start of one (202603)")
-	filterFlag("L", gonotes.FieldLink, "filter by notes that link to `id`")
-	fs.BoolFunc("X", "exclude: all filters after this flag must not match", func(string) error {
-		excluding = true
-		return nil
-	})
-
+	parsedQuery := gonotes.QueryFlags(fs)
 	var columnFlags stringSliceFlag
 	fs.Var(&columnFlags, "c", "show frontmatter fields as extra columns (repeatable or comma separated)")
 	save := fs.String("s", "", "save the search as a note with this title")
@@ -403,9 +378,12 @@ Flags:
 		}
 	}
 
+	query, err := parsedQuery()
+	if err != nil {
+		return err
+	}
+
 	switch {
-	case excluding && len(query.Exclude) == 0:
-		return fmt.Errorf("-X must be followed by the filters to exclude, such as -X -T tag")
 	case fs.NArg() > 1:
 		return fmt.Errorf("unexpected arguments: %s (flags must come before the name)", strings.Join(fs.Args()[1:], " "))
 	case fs.NArg() == 1 && (saving || !query.IsEmpty()):
