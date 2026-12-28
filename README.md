@@ -129,6 +129,7 @@ gonotes search -T bookmark -X -t draft -T archive
 gonotes search -T bookmark -c title,href  # choose the columns
 gonotes search -T bookmark -md            # markdown table
 gonotes search -T bookmark -json          # JSON with all frontmatter
+gonotes search -T bookmark -tsv           # tab separated without header, for pipes
 gonotes search -T bookmark -files         # only file paths, one per line
 gonotes search                            # all notes
 ```
@@ -146,7 +147,13 @@ instead: a note matching any of them is left out.
   `date` never match.
 
 `-c` sets the columns to show, in that order: `id`, `title` or any frontmatter
-field. The default is `id,title`.
+field. The default is `id,title`. Together with `-tsv` this works well with tools
+like `cut` and `fzf`:
+
+```
+gonotes search -Fk href -c href -tsv      # just the URLs
+gonotes search -c id,title,href -tsv | fzf
+```
 
 ### Saved searches
 

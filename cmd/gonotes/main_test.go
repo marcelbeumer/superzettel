@@ -128,6 +128,12 @@ func TestRunSearch(t *testing.T) {
 		t.Errorf("files = %q, want %q", got, wantFiles)
 	}
 
+	// Empty cells are kept, so that columns can be split reliably.
+	wantTSV := "\tLonger title\n2026-01-01 10:00:00\tOne\n"
+	if got := run("-tsv", "-T", "todo", "-X", "-T", "hidden", "-c", "date,title"); got != wantTSV {
+		t.Errorf("tsv = %q, want %q", got, wantTSV)
+	}
+
 	// All filters after -X exclude, including repeated ones.
 	wantOne := "notes/by/id/20260101-1-one.md\n"
 	for _, args := range [][]string{
@@ -180,6 +186,8 @@ func TestRunSearchValidations(t *testing.T) {
 	}{
 		{[]string{"-md", "-json"}, "use only one of"},
 		{[]string{"-json", "-files"}, "use only one of"},
+		{[]string{"-tsv", "-md"}, "use only one of"},
+		{[]string{"-s", "Title", "-T", "a", "-tsv"}, "cannot combine -s"},
 		{[]string{"-s", "Title", "-T", "a", "-files"}, "cannot combine -s"},
 		{[]string{"-T", "a", "name"}, "cannot combine"},
 		{[]string{"name", "-json"}, "flags must come before"},

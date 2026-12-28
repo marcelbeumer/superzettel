@@ -339,6 +339,7 @@ func runSearch(args []string, w io.Writer) error {
 	save := fs.String("s", "", "save the search as a note with this title")
 	asMarkdown := fs.Bool("md", false, "print a markdown table")
 	asJSON := fs.Bool("json", false, "print JSON, including all frontmatter")
+	asTSV := fs.Bool("tsv", false, "print tab separated columns without a header, for use in pipes")
 	asFiles := fs.Bool("files", false, "print only file paths, one per line")
 
 	fs.Usage = func() {
@@ -371,7 +372,7 @@ Flags:
 		}
 	})
 	formats := 0
-	for _, set := range []bool{*asMarkdown, *asJSON, *asFiles} {
+	for _, set := range []bool{*asMarkdown, *asJSON, *asTSV, *asFiles} {
 		if set {
 			formats++
 		}
@@ -388,9 +389,9 @@ Flags:
 	case fs.NArg() == 1 && (saving || !query.IsEmpty()):
 		return fmt.Errorf("cannot combine the saved search name %q with -s or filters", fs.Arg(0))
 	case formats > 1:
-		return fmt.Errorf("use only one of -md, -json and -files")
+		return fmt.Errorf("use only one of -md, -json, -tsv and -files")
 	case saving && formats > 0:
-		return fmt.Errorf("cannot combine -s with -md, -json or -files")
+		return fmt.Errorf("cannot combine -s with -md, -json, -tsv or -files")
 	}
 
 	baseDir, err := os.Getwd()
@@ -432,6 +433,8 @@ Flags:
 	switch {
 	case *asJSON:
 		return writeJSON(w, results)
+	case *asTSV:
+		return writeTSV(w, results, columns)
 	case *asFiles:
 		for _, r := range results {
 			if _, err := fmt.Fprintln(w, notePath(r)); err != nil {
