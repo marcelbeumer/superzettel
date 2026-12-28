@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -9,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"text/tabwriter"
 	"time"
 
 	"github.com/marcelbeumer/gonotes"
@@ -21,6 +23,7 @@ Commands:
   folder     Create a new folder for file storage
   rebuild    Scan notes, report issues, rename files, rebuild symlinks
              Use -r for reverse rebuild: sync tags from filesystem into notes
+  search     Search notes by tag, save and run saved searches
 `
 
 func main() {
@@ -37,6 +40,8 @@ func main() {
 		err = runFolder(os.Args[2:])
 	case "rebuild":
 		err = runRebuild(os.Args[2:])
+	case "search":
+		err = runSearch(os.Args[2:], os.Stdout)
 	default:
 		fmt.Fprintf(os.Stderr, "unknown command: %s\n", os.Args[1])
 		fmt.Fprint(os.Stderr, usage)
@@ -250,6 +255,10 @@ Flags:
 		}
 	}
 
+	if err := updateSearchNotes(baseDir, *confirm); err != nil {
+		return err
+	}
+
 	if !*confirm && !promptYN("Rebuild symlinks?") {
 		fmt.Fprintln(os.Stderr, "Skipping symlink rebuild.")
 		return nil
@@ -285,7 +294,187 @@ func runReverseRebuild(baseDir string, confirm bool) error {
 	}
 	fmt.Fprintf(os.Stderr, "Updated %d note(s).\n", len(report.Changes))
 
+	return updateSearchNotes(baseDir, confirm)
+}
+
+// updateSearchNotes refreshes the generated result blocks of search notes,
+// asking first unless confirm is set.
+func updateSearchNotes(baseDir string, confirm bool) error {
+	stale, errs, err := gonotes.UpdateSearchNotes(baseDir, true)
+	if err != nil {
+		return err
+	}
+	printScanErrors(errs)
+	if len(stale) == 0 {
+		return nil
+	}
+
+	fmt.Fprintf(os.Stderr, "Outdated search results (%d):\n", len(stale))
+	for _, name := range stale {
+		fmt.Fprintf(os.Stderr, "  %s\n", name)
+	}
+	if !confirm && !promptYN("Update search results in notes?") {
+		fmt.Fprintln(os.Stderr, "Skipping search results.")
+		return nil
+	}
+
+	updated, _, err := gonotes.UpdateSearchNotes(baseDir, false)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(os.Stderr, "Updated search results in %d note(s).\n", len(updated))
 	return nil
+}
+
+func printScanErrors(errs []gonotes.ScanError) {
+	for _, e := range errs {
+		fmt.Fprintf(os.Stderr, "warning: %s: %s\n", e.Filename, e.Message)
+	}
+}
+
+func runSearch(args []string, w io.Writer) error {
+	fs := flag.NewFlagSet("search", flag.ContinueOnError)
+
+	var include, exclude, columnFlags stringSliceFlag
+	fs.Var(&include, "T", "require tag (repeatable; comma separated for alternatives)")
+	fs.Var(&exclude, "X", "exclude tag (repeatable or comma separated)")
+	fs.Var(&columnFlags, "c", "show frontmatter fields as extra columns (repeatable or comma separated)")
+	save := fs.String("s", "", "save the search as a note with this title")
+	asMarkdown := fs.Bool("md", false, "print a markdown table")
+	asJSON := fs.Bool("json", false, "print JSON, including all frontmatter")
+
+	fs.Usage = func() {
+		fmt.Fprint(os.Stderr, `Usage: gonotes search [flags] [name]
+
+Search notes by tag, or run the saved search with the given name. Flags must
+come before the name.
+
+Every -T must match; commas within one -T separate alternatives. A tag also
+matches the tags below it: todo matches todo/item.
+
+  gonotes search -T todo/item -T todo/status/doing,todo/status/new -X todo/hidden
+
+Flags:
+`)
+		fs.PrintDefaults()
+	}
+
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+
+	saving := false
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "s" {
+			saving = true
+		}
+	})
+	hasQuery := len(include) > 0 || len(exclude) > 0
+
+	switch {
+	case fs.NArg() > 1:
+		return fmt.Errorf("unexpected arguments: %s (flags must come before the name)", strings.Join(fs.Args()[1:], " "))
+	case fs.NArg() == 1 && (saving || hasQuery):
+		return fmt.Errorf("cannot combine a saved search name with -s, -T or -X")
+	case *asMarkdown && *asJSON:
+		return fmt.Errorf("cannot use both -md and -json")
+	case saving && (*asMarkdown || *asJSON):
+		return fmt.Errorf("cannot combine -s with -md or -json")
+	}
+
+	terms := append([]string{}, include...)
+	for _, x := range exclude {
+		for _, term := range strings.Fields(x) {
+			terms = append(terms, "-"+term)
+		}
+	}
+	query, err := gonotes.ParseQuery(strings.Join(terms, " "))
+	if err != nil {
+		return err
+	}
+	if hasQuery && query.IsEmpty() {
+		return fmt.Errorf("empty tag")
+	}
+	columns := gonotes.ParseTags(strings.Join(columnFlags, ","))
+
+	baseDir, err := os.Getwd()
+	if err != nil {
+		return fmt.Errorf("get working directory: %w", err)
+	}
+
+	if saving {
+		note, err := gonotes.SaveSearch(baseDir, *save, query, columns)
+		if err != nil {
+			return err
+		}
+		filename := gonotes.NoteFilename(note.ID, note.Slug)
+		_, err = fmt.Fprintln(w, filepath.Join(baseDir, "notes", "by", "id", filename))
+		return err
+	}
+
+	var results []gonotes.SearchResult
+	var errs []gonotes.ScanError
+	if name := fs.Arg(0); name != "" {
+		var saved *gonotes.SavedSearch
+		saved, results, errs, err = gonotes.RunSavedSearch(baseDir, name)
+		if saved != nil && len(columns) == 0 {
+			columns = saved.Columns
+		}
+	} else {
+		results, errs, err = gonotes.Search(baseDir, query)
+	}
+	printScanErrors(errs)
+	if err != nil {
+		return err
+	}
+
+	switch {
+	case *asJSON:
+		return writeJSON(w, results)
+	case *asMarkdown:
+		_, err := fmt.Fprint(w, gonotes.MarkdownTable(results, columns))
+		return err
+	default:
+		return writeTable(w, results, columns)
+	}
+}
+
+func writeTable(w io.Writer, results []gonotes.SearchResult, columns []string) error {
+	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
+	header := append([]string{"id", "title"}, columns...)
+	fmt.Fprintln(tw, strings.ToUpper(strings.Join(header, "\t")))
+	for _, r := range results {
+		cells := []string{r.ID, strings.Join(strings.Fields(r.Title), " ")}
+		for _, c := range columns {
+			cells = append(cells, r.Column(c))
+		}
+		fmt.Fprintln(tw, strings.Join(cells, "\t"))
+	}
+	return tw.Flush()
+}
+
+func writeJSON(w io.Writer, results []gonotes.SearchResult) error {
+	type item struct {
+		ID          string         `json:"id"`
+		Title       string         `json:"title"`
+		Path        string         `json:"path"`
+		Tags        []string       `json:"tags"`
+		Frontmatter map[string]any `json:"frontmatter"`
+	}
+	items := make([]item, 0, len(results))
+	for _, r := range results {
+		items = append(items, item{
+			ID:          r.ID,
+			Title:       r.Title,
+			Path:        filepath.Join("notes", "by", "id", r.Filename),
+			Tags:        append([]string{}, r.Tags...),
+			Frontmatter: r.Frontmatter.Values(),
+		})
+	}
+	enc := json.NewEncoder(w)
+	enc.SetEscapeHTML(false)
+	enc.SetIndent("", "  ")
+	return enc.Encode(items)
 }
 
 var stdinScanner = bufio.NewScanner(os.Stdin)

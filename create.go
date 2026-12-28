@@ -28,6 +28,12 @@ func CreateNote(baseDir string, r io.Reader, opts PrepareOptions, dryRun bool) (
 	}
 	note.ID = id
 
+	if _, ok := note.Frontmatter.Get(searchKey); ok {
+		if _, err := parseSavedSearch(note); err != nil {
+			return nil, nil, fmt.Errorf("create note: %w", err)
+		}
+	}
+
 	plan := NotePlan(note)
 
 	if dryRun {

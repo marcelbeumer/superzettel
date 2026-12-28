@@ -105,6 +105,31 @@ func (f *Frontmatter) Keys() []string {
 	return keys
 }
 
+// Values returns all frontmatter as plain Go values suitable for encoding as
+// JSON. Scalars are kept as strings, exactly as written in the note.
+func (f *Frontmatter) Values() map[string]any {
+	return nodeValue(f.mappingNode()).(map[string]any)
+}
+
+func nodeValue(n *yaml.Node) any {
+	switch n.Kind {
+	case yaml.MappingNode:
+		m := make(map[string]any, len(n.Content)/2)
+		for i := 0; i+1 < len(n.Content); i += 2 {
+			m[n.Content[i].Value] = nodeValue(n.Content[i+1])
+		}
+		return m
+	case yaml.SequenceNode:
+		s := make([]any, len(n.Content))
+		for i, c := range n.Content {
+			s[i] = nodeValue(c)
+		}
+		return s
+	default:
+		return n.Value
+	}
+}
+
 // Map returns all scalar key-value pairs as a map. Non-scalar values are
 // represented by their string Value (which may be empty for sequences/mappings).
 func (f *Frontmatter) Map() map[string]string {

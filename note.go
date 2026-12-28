@@ -96,7 +96,15 @@ func (n *Note) deriveFields() {
 		n.IgnoreLinks = nil
 	}
 
-	n.InternalLinks = parseInternalLinks(n.Body)
+	body := n.Body
+	if _, ok := n.Frontmatter.Get(searchKey); ok {
+		// Generated links may be stale until the next rebuild; they are
+		// not the author's, so don't report them as broken.
+		if stripped, err := replaceSearchBlock(body, ""); err == nil {
+			body = stripped
+		}
+	}
+	n.InternalLinks = parseInternalLinks(body)
 }
 
 func splitFrontmatterBody(r io.Reader) (fm string, body string, err error) {

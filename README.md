@@ -26,6 +26,9 @@ Recognized frontmatter fields:
   `filepath.Match` syntax (`*` matches within a single path segment, `?` matches
   one character). Example: `ignore-links: 20260403-99, drafts/*`
 
+- **search**, **search-columns**, **search-format** -- turn the note into a
+  saved search, see [Saved searches](#saved-searches)
+
 All other frontmatter fields are preserved but ignored.
 
 ## ID format
@@ -42,6 +45,7 @@ Source of truth is `notes/by/id/`. Symlinks are derived from frontmatter:
 notes/by/id/20260328-1-my-note.md              # the actual file
 notes/by/date/2026-03-28/20260328-1-my-note.md # symlink
 notes/by/tags/programming/go/20260328-1-my-note.md  # symlink
+notes/by/search/go-notes/20260328-1-my-note.md      # symlink (saved search)
 ```
 
 Files are stored in `files/` using ID-based folder names:
@@ -61,6 +65,7 @@ Commands:
   folder     Create a new folder for file storage
   rebuild    Scan notes, report issues, rename files, rebuild symlinks
              Use -r for reverse rebuild: sync tags from filesystem into notes
+  search     Search notes by tag, save and run saved searches
 ```
 
 **new** creates a note, writes it to `notes/by/id/`, and sets up symlinks:
@@ -112,3 +117,59 @@ match:
 gonotes rebuild -r     # interactive prompts
 gonotes rebuild -r -y  # skip prompts
 ```
+
+**search** lists notes by tag, newest first:
+
+```
+gonotes search -T todo/item -T todo/status/doing,todo/status/new -X todo/hidden
+gonotes search -T bookmark -c tags,href   # extra columns from frontmatter
+gonotes search -T bookmark -md            # markdown table
+gonotes search -T bookmark -json          # JSON with all frontmatter
+gonotes search                            # all notes
+```
+
+Every `-T` must match; commas within one `-T` separate alternatives. `-X`
+excludes notes with any of the given tags. A tag also matches the tags below it:
+`todo` matches `todo/item`.
+
+### Saved searches
+
+`-s` saves a search as a note, which can then be run by name (flags go before
+the name):
+
+```
+gonotes search -s "Todo board" -T todo/item -T todo/status/doing,todo/status/new -c tags
+gonotes search todo-board
+gonotes search -json todo-board
+```
+
+The name is the slug of the note title, and must be unique among saved searches.
+Any note with a `search` field is a saved search:
+
+```
+---
+title: Todo board
+search: todo/item todo/status/doing,todo/status/new -todo/hidden
+search-columns: tags
+search-format: table
+---
+
+My own text.
+
+<!-- search:begin -->
+<!-- search:end -->
+```
+
+- **search** -- the query: spaces mean AND, commas mean OR (no spaces around
+  them), a leading `-` excludes
+- **search-columns** -- extra frontmatter fields to show (optional)
+- **search-format** -- `table` (default) or `list`
+
+Each saved search gets a `notes/by/search/<name>/` directory with symlinks to the
+matching notes. If the note contains the two marker lines, the results are also
+written between them; text outside the markers is never changed. Remove the
+markers to turn this off.
+
+Saving a search fills in its symlinks and results. After that they are updated by
+`rebuild` (which asks before changing notes), not by `new`. `gonotes search`
+itself always reads the notes directly, so its output is never outdated.
