@@ -349,7 +349,8 @@ func runSearch(args []string, w io.Writer) error {
 Search notes, or run the saved search with the given name or ID. Flags must
 come before the name.
 
-The filters -T, -t, -d, -i and -L can be repeated and combined. All must match; commas within one filter separate alternatives. Filters after -X exclude
+The filters -T, -t, -d, -i, -L and -Fk can be repeated and combined. All must
+match; commas within one filter separate alternatives. Filters after -X exclude
 notes instead: a note matching any of them is left out.
 
   gonotes search -T todo/item -T todo/status/doing,todo/status/new -X -T todo/hidden

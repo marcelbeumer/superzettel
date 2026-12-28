@@ -125,6 +125,7 @@ gonotes search -d 2026-03                 # date: a year, month or day
 gonotes search -d 2026-03..2026-05        # date range
 gonotes search -i 202603                  # ID, or the start of one
 gonotes search -L 20260328-1              # notes linking to 20260328-1 (backlinks)
+gonotes search -Fk href                   # notes that have a href field
 gonotes search -T bookmark -X -t draft -T archive
 gonotes search -T bookmark -c tags,href   # extra columns from frontmatter
 gonotes search -T bookmark -md            # markdown table
@@ -133,8 +134,8 @@ gonotes search -T bookmark -files         # only file paths, one per line
 gonotes search                            # all notes
 ```
 
-The filters `-T` (tag), `-t` (title), `-d` (date), `-i` (ID) and `-L` (links to)
-can be repeated and combined. All of them must match; commas within one filter separate
+The filters `-T` (tag), `-t` (title), `-d` (date), `-i` (ID), `-L` (links to)
+and `-Fk` (has frontmatter field) can be repeated and combined. All of them must match; commas within one filter separate
 alternatives. Filters after `-X` exclude instead: a note matching any of them is
 left out.
 
@@ -175,11 +176,18 @@ My own text.
 ```
 
 - **search** -- the filters, written exactly as on the command line: `-T`, `-t`,
-  `-d`, `-i`, `-L` and `-X`. Quote values with spaces: `-t "loop engineering"`. If a
+  `-d`, `-i`, `-L`, `-Fk` and `-X`. Quote values with spaces: `-t "loop engineering"`. If a
   value contains `: ` or ` #`, YAML needs quotes around the whole line too:
   `search: '-t "loop: engineering"'`
 - **search-columns** -- extra frontmatter fields to show (optional)
 - **search-format** -- `table` (default) or `list`
+
+To list all saved searches with their filters, or save that as an overview note:
+
+```
+gonotes search -Fk search -c search
+gonotes search -s "All searches" -Fk search -c search
+```
 
 Each saved search gets a directory in `notes/by/search/`, named like its note, with
 symlinks to the matching notes. If the note contains the two marker lines, the results are also

@@ -35,6 +35,7 @@ const (
 	FieldID    = "id"
 	FieldLink  = "link"
 	FieldDate  = "date"
+	FieldKey   = "key"
 )
 
 // Filter matches notes of which a field matches at least one of the values.
@@ -52,6 +53,7 @@ type Filter struct {
 //   - link: the ID of a note that is linked to
 //   - date: a year, month or day such as "2026-03", or a range of those such as
 //     "2026-03..2026-05", "2026-03.." or "..2026-05"; both ends are included
+//   - key: the name of a frontmatter field that the note has, even if empty
 func NewFilter(field, values string) (Filter, error) {
 	f := Filter{Field: field}
 	for _, raw := range strings.Split(values, ",") {
@@ -63,6 +65,8 @@ func NewFilter(field, values string) (Filter, error) {
 			v = oneLine(v)
 		case FieldID, FieldLink:
 			v = linkTargetID(v)
+		case FieldKey:
+			// Used as is.
 		case FieldDate:
 			if err := validateDateRange(v); err != nil {
 				return Filter{}, err
@@ -138,6 +142,7 @@ var filterFlags = []struct{ name, field, usage string }{
 	{"i", FieldID, "filter by `id`, or the start of one (202603)"},
 	{"L", FieldLink, "filter by notes that link to `id`"},
 	{"d", FieldDate, "filter by `date` (2026, 2026-03, 2026-03-28) or range (2026-03..2026-05, 2026-03.., ..2026-05)"},
+	{"Fk", FieldKey, "filter by notes that have the frontmatter `field`"},
 }
 
 // String returns f as a command line flag with its value.
@@ -171,6 +176,9 @@ func (f Filter) Match(note *Note) bool {
 			})
 		case FieldDate:
 			return matchDateRange(note.Date, v)
+		case FieldKey:
+			_, ok := note.Frontmatter.Get(v)
+			return ok
 		}
 		return false
 	})

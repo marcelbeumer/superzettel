@@ -150,6 +150,13 @@ func TestRunSearch(t *testing.T) {
 		t.Errorf("saved search files = %q, want %q", got, wantFiles)
 	}
 
+	// Search notes can be listed with their filters.
+	want := "| Note | search |\n|---|---|\n| [["
+	if got := run("-md", "-Fk", "search", "-c", "search"); !strings.HasPrefix(got, want) ||
+		!strings.HasSuffix(got, "]] My Search | -T todo/new,todo/doing -X -T hidden |\n") {
+		t.Errorf("list of searches = %q", got)
+	}
+
 	// Every filter survives saving. The link comes from outside the results.
 	linker := "---\ntitle: Linker\n---\n[[20260101-1]]\n"
 	if err := os.WriteFile(filepath.Join(idDir, "20260101-3-linker.md"), []byte(linker), 0o644); err != nil {
