@@ -70,7 +70,7 @@ Commands:
   folder     Create a new folder for file storage
   rebuild    Scan notes, report issues, rename files, rebuild symlinks
              Use -r for reverse rebuild: sync tags from filesystem into notes
-  search     Search notes by tag, save and run saved searches
+  search     Search notes by tag, title, ID or link; save and run searches
 ```
 
 **new** creates a note, writes it to `notes/by/id/`, and sets up symlinks:
@@ -123,10 +123,14 @@ gonotes rebuild -r     # interactive prompts
 gonotes rebuild -r -y  # skip prompts
 ```
 
-**search** lists notes by tag, newest first:
+**search** lists matching notes, newest first:
 
 ```
-gonotes search -T todo/item -T todo/status/doing,todo/status/new -X todo/hidden
+gonotes search -T todo/item -T todo/status/doing,todo/status/new -X -T todo/hidden
+gonotes search -t 'loop engineering'      # text in title
+gonotes search -i 202603                  # ID, or the start of one
+gonotes search -L 20260328-1              # notes linking to 20260328-1 (backlinks)
+gonotes search -T bookmark -X -t draft -T archive
 gonotes search -T bookmark -c tags,href   # extra columns from frontmatter
 gonotes search -T bookmark -md            # markdown table
 gonotes search -T bookmark -json          # JSON with all frontmatter
@@ -134,9 +138,14 @@ gonotes search -T bookmark -files         # only file paths, one per line
 gonotes search                            # all notes
 ```
 
-Every `-T` must match; commas within one `-T` separate alternatives. `-X`
-excludes notes with any of the given tags. A tag also matches the tags below it:
-`todo` matches `todo/item`.
+The filters `-T` (tag), `-t` (title), `-i` (ID) and `-L` (links to) can be
+repeated and combined. All of them must match; commas within one filter separate
+alternatives. Filters after `-X` exclude instead: a note matching any of them is
+left out.
+
+- A tag also matches the tags below it: `todo` matches `todo/item`.
+- Titles match on any part, ignoring case and punctuation. For words in any order,
+  repeat `-t`.
 
 ### Saved searches
 
@@ -167,7 +176,8 @@ My own text.
 ```
 
 - **search** -- the query: spaces mean AND, commas mean OR (no spaces around
-  them), a leading `-` excludes
+  them), a leading `-` excludes. Terms are tags, unless they start with `title:`,
+  `id:` or `link:`, as in `bookmark title:loop-engineering -link:20260328-1`
 - **search-columns** -- extra frontmatter fields to show (optional)
 - **search-format** -- `table` (default) or `list`
 

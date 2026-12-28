@@ -24,33 +24,122 @@ const (
 	searchBlockEnd   = "<!-- search:end -->"
 )
 
-// Query selects notes by tag. Tags match hierarchically: "todo" matches both
-// "todo" and "todo/item". The zero Query matches every note.
-type Query struct {
-	// Include holds groups of tags. A note must match at least one tag of
-	// every group.
-	Include [][]string
-	// Exclude holds tags of which a note must match none.
-	Exclude []string
+// Fields that a Filter can match on.
+const (
+	FieldTag   = "tag"
+	FieldTitle = "title"
+	FieldID    = "id"
+	FieldLink  = "link"
+)
+
+// Filter matches notes of which a field matches at least one of the values.
+type Filter struct {
+	Field  string
+	Values []string
 }
 
-// ParseQuery parses a query string such as "todo/item a,b -todo/hidden".
-// Spaces mean AND, commas mean OR and a leading dash excludes.
+// NewFilter returns a filter for a comma separated list of values. How values
+// match depends on the field:
+//
+//   - tag: the tag itself or any tag below it; "todo" matches "todo/item"
+//   - title: text in the title, ignoring case and punctuation
+//   - id: a full note ID, or the start of one such as "202603"
+//   - link: the ID of a note that is linked to
+func NewFilter(field, values string) (Filter, error) {
+	f := Filter{Field: field}
+	for _, raw := range strings.Split(values, ",") {
+		v := strings.TrimSpace(raw)
+		switch field {
+		case FieldTag:
+			v = strings.Trim(v, "/")
+		case FieldTitle:
+			// Titles are compared as slugs, which also keeps spaces out
+			// of the query syntax.
+			v = slugify(v)
+		case FieldID, FieldLink:
+			v = linkTargetID(v)
+		default:
+			return Filter{}, fmt.Errorf("unknown search field %q", field)
+		}
+		if v == "" {
+			return Filter{}, fmt.Errorf("empty %s in %q", field, values)
+		}
+		if strings.ContainsAny(v, " \t\r\n") {
+			return Filter{}, fmt.Errorf("invalid %s %q: contains spaces", field, v)
+		}
+		if prefix, _ := cutField(v); field == FieldTag && (prefix != FieldTag || strings.HasPrefix(v, "-")) {
+			return Filter{}, fmt.Errorf("invalid tag %q: has a special meaning in queries", v)
+		}
+		f.Values = append(f.Values, v)
+	}
+	return f, nil
+}
+
+// cutField splits a query term such as "title:foo" into its field and values.
+func cutField(term string) (field, values string) {
+	for _, field := range []string{FieldTitle, FieldID, FieldLink} {
+		if values, ok := strings.CutPrefix(term, field+":"); ok {
+			return field, values
+		}
+	}
+	return FieldTag, term
+}
+
+// String returns f in the syntax accepted by ParseQuery.
+func (f Filter) String() string {
+	values := strings.Join(f.Values, ",")
+	if f.Field == FieldTag {
+		return values
+	}
+	return f.Field + ":" + values
+}
+
+// Match reports whether note matches any of the values of f.
+func (f Filter) Match(note *Note) bool {
+	return slices.ContainsFunc(f.Values, func(v string) bool {
+		switch f.Field {
+		case FieldTag:
+			return slices.ContainsFunc(note.Tags, func(tag string) bool {
+				return tag == v || strings.HasPrefix(tag, v+"/")
+			})
+		case FieldTitle:
+			return strings.Contains(note.Slug, v)
+		case FieldID:
+			if reIDPrefix.MatchString(v) {
+				return note.ID == v // so that 20260328-1 doesn't match 20260328-10
+			}
+			return strings.HasPrefix(note.ID, v)
+		case FieldLink:
+			return note.ID != v && slices.ContainsFunc(note.InternalLinks, func(target string) bool {
+				return linkTargetID(target) == v
+			})
+		}
+		return false
+	})
+}
+
+// Query selects the notes that match every Include filter and none of the
+// Exclude filters. The zero Query matches every note.
+type Query struct {
+	Include []Filter
+	Exclude []Filter
+}
+
+// ParseQuery parses a query string such as "todo/item a,b title:foo -hidden".
+// Spaces mean AND, commas mean OR and a leading dash excludes. Terms match tags
+// unless prefixed with "title:", "id:" or "link:".
 func ParseQuery(s string) (Query, error) {
 	var q Query
 	for _, term := range strings.Fields(s) {
-		list, exclude := strings.CutPrefix(term, "-")
-		tags := strings.Split(list, ",")
-		for i, tag := range tags {
-			tags[i] = strings.Trim(tag, "/")
-			if tags[i] == "" {
-				return Query{}, fmt.Errorf("parse query: empty tag in %q (no spaces around commas)", term)
-			}
+		rest, exclude := strings.CutPrefix(term, "-")
+		f, err := NewFilter(cutField(rest))
+		if err != nil {
+			return Query{}, fmt.Errorf("parse query: %w", err)
 		}
 		if exclude {
-			q.Exclude = append(q.Exclude, tags...)
+			q.Exclude = append(q.Exclude, f)
 		} else {
-			q.Include = append(q.Include, tags)
+			q.Include = append(q.Include, f)
 		}
 	}
 	return q, nil
@@ -64,28 +153,24 @@ func (q Query) IsEmpty() bool {
 // String returns q in the syntax accepted by ParseQuery.
 func (q Query) String() string {
 	var terms []string
-	for _, group := range q.Include {
-		terms = append(terms, strings.Join(group, ","))
+	for _, f := range q.Include {
+		terms = append(terms, f.String())
 	}
-	for _, tag := range q.Exclude {
-		terms = append(terms, "-"+tag)
+	for _, f := range q.Exclude {
+		terms = append(terms, "-"+f.String())
 	}
 	return strings.Join(terms, " ")
 }
 
-// Match reports whether a note with the given tags satisfies q.
-func (q Query) Match(tags []string) bool {
-	has := func(want string) bool {
-		return slices.ContainsFunc(tags, func(tag string) bool {
-			return tag == want || strings.HasPrefix(tag, want+"/")
-		})
-	}
-	for _, group := range q.Include {
-		if !slices.ContainsFunc(group, has) {
+// Match reports whether note satisfies q.
+func (q Query) Match(note *Note) bool {
+	matches := func(f Filter) bool { return f.Match(note) }
+	for _, f := range q.Include {
+		if !matches(f) {
 			return false
 		}
 	}
-	return !slices.ContainsFunc(q.Exclude, has)
+	return !slices.ContainsFunc(q.Exclude, matches)
 }
 
 // SearchResult is a note matched by a search.
@@ -262,7 +347,7 @@ func searchFiles(files []noteFile, q Query, exclude string) []SearchResult {
 	var results []SearchResult
 	for i := range files {
 		nf := &files[i]
-		if nf.Filename == exclude || !q.Match(nf.Tags) {
+		if nf.Filename == exclude || !q.Match(&nf.Note) {
 			continue
 		}
 		results = append(results, SearchResult{

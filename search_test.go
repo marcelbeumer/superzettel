@@ -17,11 +17,19 @@ func TestParseQuery(t *testing.T) {
 	}{
 		{in: "", want: Query{}},
 		{in: "a b,c/d -x,y -z", want: Query{
-			Include: [][]string{{"a"}, {"b", "c/d"}},
-			Exclude: []string{"x", "y", "z"},
+			Include: []Filter{{FieldTag, []string{"a"}}, {FieldTag, []string{"b", "c/d"}}},
+			Exclude: []Filter{{FieldTag, []string{"x", "y"}}, {FieldTag, []string{"z"}}},
 		}},
-		{in: "a/", want: Query{Include: [][]string{{"a"}}}},
+		{in: "title:Foo,bar id:202603 -link:20260328-1-slug", want: Query{
+			Include: []Filter{{FieldTitle, []string{"foo", "bar"}}, {FieldID, []string{"202603"}}},
+			Exclude: []Filter{{FieldLink, []string{"20260328-1"}}},
+		}},
+		{in: "a/", want: Query{Include: []Filter{{FieldTag, []string{"a"}}}}},
 		{in: "a, b", wantErr: true},
+		{in: "title:", wantErr: true},
+		{in: "title:!", wantErr: true},
+		{in: "--a", wantErr: true},
+		{in: "a,title:b", wantErr: true},
 		{in: "-", wantErr: true},
 	}
 	for _, tt := range tests {
@@ -62,8 +70,49 @@ func TestQueryMatch(t *testing.T) {
 		if err != nil {
 			t.Fatalf("ParseQuery(%q) err = %v", tt.query, err)
 		}
-		if got := q.Match(tt.tags); got != tt.want {
+		if got := q.Match(&Note{Tags: tt.tags}); got != tt.want {
 			t.Errorf("Query(%q).Match(%v) = %t, want %t", tt.query, tt.tags, got, tt.want)
+		}
+	}
+}
+
+func TestQueryMatchFields(t *testing.T) {
+	note, err := ReadNote("20260328-10", strings.NewReader(
+		"---\ntitle: \"Loop Engineering: the principles\"\ntags: a\n---\n"+
+			"[[20260101-1-old-title]] [[20260101-20]] [[20260328-10]] [[20260102-1-docs/a.pdf]]"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tests := []struct {
+		query string
+		want  bool
+	}{
+		{"title:loop", true},
+		{"title:engineering-the", true},
+		{"title:the-loop", false},
+		{"title:nope,PRINCIPLES", true},
+		{"title:loop title:nope", false},
+		{"id:20260328-10", true},
+		{"id:20260328-10-loop-engineering", true},
+		{"id:20260328-1", false},
+		{"id:202603", true},
+		{"id:202604", false},
+		{"link:20260101-1", true},
+		{"link:20260101-2", false},
+		{"link:20260328-10", false},
+		{"link:20260102-1-docs/a.pdf", true},
+		{"a title:loop link:20260101-1", true},
+		{"a -title:loop", false},
+		{"a -title:nope -link:20260101-9", true},
+		{"a -title:nope -link:20260101-1", false},
+	}
+	for _, tt := range tests {
+		q, err := ParseQuery(tt.query)
+		if err != nil {
+			t.Fatalf("ParseQuery(%q) err = %v", tt.query, err)
+		}
+		if got := q.Match(note); got != tt.want {
+			t.Errorf("Query(%q).Match() = %t, want %t", tt.query, got, tt.want)
 		}
 	}
 }
@@ -76,7 +125,7 @@ func TestSearchOrdersNewestFirst(t *testing.T) {
 	}
 	writeTestNote(t, idDir, "20260402-1.md", "---\ntags: b\n---\n")
 
-	results, _, err := Search(baseDir, Query{Include: [][]string{{"a"}}})
+	results, _, err := Search(baseDir, Query{Include: []Filter{{FieldTag, []string{"a"}}}})
 	if err != nil {
 		t.Fatalf("Search() err = %v", err)
 	}
@@ -106,7 +155,7 @@ func TestSavedSearchLifecycle(t *testing.T) {
 		}
 		return note
 	}
-	q := Query{Include: [][]string{{"todo"}}}
+	q := Query{Include: []Filter{{FieldTag, []string{"todo"}}}}
 
 	// Saving fills in the current results and symlinks.
 	note := createNote("A | B")
@@ -117,7 +166,7 @@ func TestSavedSearchLifecycle(t *testing.T) {
 	if _, err := SaveSearch(baseDir, "Todo Board!", q, nil); err == nil {
 		t.Error("SaveSearch() with existing name err = <nil>, want error")
 	}
-	if _, err := SaveSearch(baseDir, "Nothing", Query{Include: [][]string{{"nope"}}}, nil); err != nil {
+	if _, err := SaveSearch(baseDir, "Nothing", Query{Include: []Filter{{FieldTag, []string{"nope"}}}}, nil); err != nil {
 		t.Fatalf("SaveSearch() without results err = %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(baseDir, "notes", "by", "search", "nothing")); err != nil {

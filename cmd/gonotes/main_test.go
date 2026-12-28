@@ -99,7 +99,7 @@ func TestRunSearch(t *testing.T) {
 	wantTable := "ID           TITLE         TAGS\n" +
 		"20260101-10  Longer title  todo/doing\n" +
 		"20260101-1   One           todo/new\n"
-	query := []string{"-T", "todo/new,todo/doing", "-X", "hidden", "-c", "tags"}
+	query := []string{"-T", "todo/new,todo/doing", "-X", "-T", "hidden", "-c", "tags"}
 	if got := run(query...); got != wantTable {
 		t.Errorf("table = %q, want %q", got, wantTable)
 	}
@@ -113,7 +113,7 @@ func TestRunSearch(t *testing.T) {
 		ID          string
 		Frontmatter map[string]any
 	}
-	if err := json.Unmarshal([]byte(run("--json", "-T", "todo/new", "-X", "hidden")), &items); err != nil {
+	if err := json.Unmarshal([]byte(run("--json", "-T", "todo/new", "-X", "-T", "hidden")), &items); err != nil {
 		t.Fatalf("Unmarshal() err = %v", err)
 	}
 	if len(items) != 1 || items[0].ID != "20260101-1" || items[0].Frontmatter["date"] != "2026-01-01 10:00:00" {
@@ -124,8 +124,21 @@ func TestRunSearch(t *testing.T) {
 	}
 
 	wantFiles := "notes/by/id/20260101-10-longer.md\nnotes/by/id/20260101-1-one.md\n"
-	if got := run("-files", "-T", "todo", "-X", "hidden"); got != wantFiles {
+	if got := run("-files", "-T", "todo", "-X", "-T", "hidden"); got != wantFiles {
 		t.Errorf("files = %q, want %q", got, wantFiles)
+	}
+
+	// All filters after -X exclude, including repeated ones.
+	wantOne := "notes/by/id/20260101-1-one.md\n"
+	for _, args := range [][]string{
+		{"-files", "-t", "one"},
+		{"-files", "-i", "20260101-1"},
+		{"-T", "todo", "-X", "-t", "LONGER title", "-T", "hidden", "-files"},
+		{"-X", "-t", "longer,hidden", "-files"},
+	} {
+		if got := run(args...); got != wantOne {
+			t.Errorf("runSearch(%v) = %q, want %q", args, got, wantOne)
+		}
 	}
 
 	// A saved search gives the same output, including its columns.
@@ -135,6 +148,16 @@ func TestRunSearch(t *testing.T) {
 	}
 	if got := run("-files", "my-search"); got != wantFiles {
 		t.Errorf("saved search files = %q, want %q", got, wantFiles)
+	}
+
+	// Every filter survives saving. The link comes from outside the results.
+	linker := "---\ntitle: Linker\n---\n[[20260101-1]]\n"
+	if err := os.WriteFile(filepath.Join(idDir, "20260101-3-linker.md"), []byte(linker), 0o644); err != nil {
+		t.Fatalf("WriteFile() err = %v", err)
+	}
+	run("-s", "Links", "-L", "20260101-1", "-i", "2026", "-X", "-t", "some thing", "-T", "hidden")
+	if got, want := run("-files", "links"), "notes/by/id/20260101-3-linker.md\n"; got != want {
+		t.Errorf("saved link search = %q, want %q", got, want)
 	}
 }
 
@@ -153,6 +176,9 @@ func TestRunSearchValidations(t *testing.T) {
 		{[]string{"-s", "", "-T", "a"}, "title must contain"},
 		{[]string{"-T", ""}, "empty tag"},
 		{[]string{"-T", "a,"}, "empty tag"},
+		{[]string{"-T", "a b"}, "contains spaces"},
+		{[]string{"-T", "a", "-X"}, "-X must be followed"},
+		{[]string{"-T", "a", "-X", "b"}, "-X must be followed"},
 	}
 	for _, tt := range tests {
 		err := runSearch(tt.args, &bytes.Buffer{})

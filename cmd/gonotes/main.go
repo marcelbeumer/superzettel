@@ -23,7 +23,7 @@ Commands:
   folder     Create a new folder for file storage
   rebuild    Scan notes, report issues, rename files, rebuild symlinks
              Use -r for reverse rebuild: sync tags from filesystem into notes
-  search     Search notes by tag, save and run saved searches
+  search     Search notes by tag, title, ID or link; save and run searches
 `
 
 func main() {
@@ -335,9 +335,33 @@ func printScanErrors(errs []gonotes.ScanError) {
 func runSearch(args []string, w io.Writer) error {
 	fs := flag.NewFlagSet("search", flag.ContinueOnError)
 
-	var include, exclude, columnFlags stringSliceFlag
-	fs.Var(&include, "T", "require tag (repeatable; comma separated for alternatives)")
-	fs.Var(&exclude, "X", "exclude tag (repeatable or comma separated)")
+	// Filter flags add to the query in the order given: those after -X exclude.
+	var query gonotes.Query
+	excluding := false
+	filterFlag := func(name, field, usage string) {
+		fs.Func(name, usage, func(v string) error {
+			f, err := gonotes.NewFilter(field, v)
+			if err != nil {
+				return err
+			}
+			if excluding {
+				query.Exclude = append(query.Exclude, f)
+			} else {
+				query.Include = append(query.Include, f)
+			}
+			return nil
+		})
+	}
+	filterFlag("T", gonotes.FieldTag, "filter by `tag`, including the tags below it")
+	filterFlag("t", gonotes.FieldTitle, "filter by `text` in the title")
+	filterFlag("i", gonotes.FieldID, "filter by `id`, or the start of one (202603)")
+	filterFlag("L", gonotes.FieldLink, "filter by notes that link to `id`")
+	fs.BoolFunc("X", "exclude: all filters after this flag must not match", func(string) error {
+		excluding = true
+		return nil
+	})
+
+	var columnFlags stringSliceFlag
 	fs.Var(&columnFlags, "c", "show frontmatter fields as extra columns (repeatable or comma separated)")
 	save := fs.String("s", "", "save the search as a note with this title")
 	asMarkdown := fs.Bool("md", false, "print a markdown table")
@@ -347,13 +371,15 @@ func runSearch(args []string, w io.Writer) error {
 	fs.Usage = func() {
 		fmt.Fprint(os.Stderr, `Usage: gonotes search [flags] [name]
 
-Search notes by tag, or run the saved search with the given name. Flags must
-come before the name.
+Search notes, or run the saved search with the given name. Flags must come
+before the name.
 
-Every -T must match; commas within one -T separate alternatives. A tag also
-matches the tags below it: todo matches todo/item.
+The filters -T, -t, -i and -L can be repeated and combined. All of them must
+match; commas within one filter separate alternatives. Filters after -X exclude
+notes instead: a note matching any of them is left out.
 
-  gonotes search -T todo/item -T todo/status/doing,todo/status/new -X todo/hidden
+  gonotes search -T todo/item -T todo/status/doing,todo/status/new -X -T todo/hidden
+  gonotes search -T bookmark -X -t draft -T archive
 
 Flags:
 `)
@@ -370,7 +396,6 @@ Flags:
 			saving = true
 		}
 	})
-	hasQuery := len(include) > 0 || len(exclude) > 0
 	formats := 0
 	for _, set := range []bool{*asMarkdown, *asJSON, *asFiles} {
 		if set {
@@ -379,29 +404,18 @@ Flags:
 	}
 
 	switch {
+	case excluding && len(query.Exclude) == 0:
+		return fmt.Errorf("-X must be followed by the filters to exclude, such as -X -T tag")
 	case fs.NArg() > 1:
 		return fmt.Errorf("unexpected arguments: %s (flags must come before the name)", strings.Join(fs.Args()[1:], " "))
-	case fs.NArg() == 1 && (saving || hasQuery):
-		return fmt.Errorf("cannot combine a saved search name with -s, -T or -X")
+	case fs.NArg() == 1 && (saving || !query.IsEmpty()):
+		return fmt.Errorf("cannot combine the saved search name %q with -s or filters", fs.Arg(0))
 	case formats > 1:
 		return fmt.Errorf("use only one of -md, -json and -files")
 	case saving && formats > 0:
 		return fmt.Errorf("cannot combine -s with -md, -json or -files")
 	}
 
-	terms := append([]string{}, include...)
-	for _, x := range exclude {
-		for _, term := range strings.Fields(x) {
-			terms = append(terms, "-"+term)
-		}
-	}
-	query, err := gonotes.ParseQuery(strings.Join(terms, " "))
-	if err != nil {
-		return err
-	}
-	if hasQuery && query.IsEmpty() {
-		return fmt.Errorf("empty tag")
-	}
 	columns := gonotes.ParseTags(strings.Join(columnFlags, ","))
 
 	baseDir, err := os.Getwd()
