@@ -138,9 +138,10 @@ func TestRunSearch(t *testing.T) {
 	wantOne := "notes/by/id/20260101-1-one.md\n"
 	for _, args := range [][]string{
 		{"-files", "-t", "one"},
+		{"-files", "-Fk", "title", "-Fv", "^one$"},
 		{"-files", "-i", "20260101-1"},
 		{"-T", "todo", "-X", "-t", "LONGER title", "-T", "hidden", "-files"},
-		{"-X", "-t", "longer,hidden", "-files"},
+		{"-X", "-t", "longer|hidden", "-files"},
 	} {
 		if got := run(args...); got != wantOne {
 			t.Errorf("runSearch(%v) = %q, want %q", args, got, wantOne)

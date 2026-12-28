@@ -23,7 +23,7 @@ Commands:
   folder     Create a new folder for file storage
   rebuild    Scan notes, report issues, rename files, rebuild symlinks
              Use -r for reverse rebuild: sync tags from filesystem into notes
-  search     Search notes by tag, title, date, ID or link; save and run searches
+  search     Search notes by tag, title, date and more; save and run searches
 `
 
 func main() {
@@ -349,12 +349,13 @@ Search notes, or run the saved search with the given name or ID. Flags must
 come before the name.
 
 The filters -T, -t, -d, -i, -L and -Fk can be repeated and combined. All must
-match; commas within one filter separate alternatives. Filters after -X exclude
-notes instead: a note matching any of them is left out.
+match. Filters after -X exclude notes instead: a note matching any of them is
+left out. For alternatives within one filter, use commas or, in a regex, "|".
 
   gonotes search -T todo/item -T todo/status/doing,todo/status/new -X -T todo/hidden
   gonotes search -T bookmark -X -t draft -T archive
   gonotes search -T bookmark -d 2026-03..2026-05
+  gonotes search -Fk status -Fv '^(new|doing)$'
 
 Flags:
 `)

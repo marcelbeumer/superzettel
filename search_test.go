@@ -3,11 +3,24 @@ package gonotes
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
 )
+
+// comparePatterns lets cmp compare queries by the text of their patterns.
+var comparePatterns = cmp.Comparer(func(a, b *regexp.Regexp) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return a.String() == b.String()
+})
+
+func titleFilter(pattern string) Filter {
+	return Filter{Field: FieldTitle, Pattern: regexp.MustCompile("(?i)" + pattern)}
+}
 
 func TestParseQuery(t *testing.T) {
 	tests := []struct {
@@ -17,31 +30,42 @@ func TestParseQuery(t *testing.T) {
 	}{
 		{in: "", want: Query{}},
 		{in: "-T a -T b,c/d -X -T x,y -T z", want: Query{
-			Include: []Filter{{FieldTag, []string{"a"}}, {FieldTag, []string{"b", "c/d"}}},
-			Exclude: []Filter{{FieldTag, []string{"x", "y"}}, {FieldTag, []string{"z"}}},
+			Include: []Filter{{Field: FieldTag, Values: []string{"a"}}, {Field: FieldTag, Values: []string{"b", "c/d"}}},
+			Exclude: []Filter{{Field: FieldTag, Values: []string{"x", "y"}}, {Field: FieldTag, Values: []string{"z"}}},
 		}},
-		{in: `-t "Foo  Bar, baz" -i 202603 -X -L 20260328-1-slug`, want: Query{
-			Include: []Filter{{FieldTitle, []string{"Foo Bar", "baz"}}, {FieldID, []string{"202603"}}},
-			Exclude: []Filter{{FieldLink, []string{"20260328-1"}}},
+		{in: `-t "Foo Bar, baz" -i 202603 -X -L 20260328-1-slug`, want: Query{
+			Include: []Filter{titleFilter("Foo Bar, baz"), {Field: FieldID, Values: []string{"202603"}}},
+			Exclude: []Filter{{Field: FieldLink, Values: []string{"20260328-1"}}},
 		}},
 		{in: `-t "it's" -t 'say "hi"' -T title:x`, want: Query{Include: []Filter{
-			{FieldTitle, []string{"it's"}}, {FieldTitle, []string{`say "hi"`}}, {FieldTag, []string{"title:x"}},
+			titleFilter("it's"), titleFilter(`say "hi"`), {Field: FieldTag, Values: []string{"title:x"}},
 		}}},
-		{in: "-T a/", want: Query{Include: []Filter{{FieldTag, []string{"a"}}}}},
+		{in: "-T a/", want: Query{Include: []Filter{{Field: FieldTag, Values: []string{"a"}}}}},
 		{in: "-T a, b", wantErr: true},
 		{in: "-T 'a b'", wantErr: true},
 		{in: "-T", wantErr: true},
 		{in: "-T -X -T a", wantErr: true},
 		{in: "-T a -X", wantErr: true},
-		{in: "-t !", wantErr: true},
+		{in: `-X -Fk a,b -Fv '^x{1,2}\.y$'`, want: Query{
+			Exclude: []Filter{{Field: FieldKey, Values: []string{"a", "b"}, Pattern: regexp.MustCompile(`(?i)^x{1,2}\.y$`)}},
+		}},
+		{in: "-t (", wantErr: true},
+		{in: "-t ''", wantErr: true},
+		{in: "-Fk a -Fv (", wantErr: true},
+		{in: "-Fk a -Fv ''", wantErr: true},
+		{in: "-Fv x", wantErr: true},
+		{in: "-Fv x -Fk a", wantErr: true},
+		{in: "-Fk a -T b -Fv x", wantErr: true},
+		{in: "-Fk a -X -Fv x", wantErr: true},
+		{in: "-Fk a -Fv x -Fv y", wantErr: true},
 		{in: `-t "open`, wantErr: true},
 		{in: "-T a -json", wantErr: true},
 		{in: "todo/item", wantErr: true},
-		{in: "-d 2026-03..,..2025", want: Query{Include: []Filter{{FieldDate, []string{"2026-03..", "..2025"}}}}},
-		{in: "-X -Fk search-columns", want: Query{Exclude: []Filter{{FieldKey, []string{"search-columns"}}}}},
+		{in: "-d 2026-03..,..2025", want: Query{Include: []Filter{{Field: FieldDate, Values: []string{"2026-03..", "..2025"}}}}},
+		{in: "-X -Fk search-columns", want: Query{Exclude: []Filter{{Field: FieldKey, Values: []string{"search-columns"}}}}},
 		{in: "-Fk 'a b'", wantErr: true},
 		{in: "-c id,tags -T a -c 'x, y'", want: Query{
-			Include: []Filter{{FieldTag, []string{"a"}}},
+			Include: []Filter{{Field: FieldTag, Values: []string{"a"}}},
 			Columns: []string{"id", "tags", "x", "y"},
 		}},
 		{in: "-c ,", wantErr: true},
@@ -57,10 +81,10 @@ func TestParseQuery(t *testing.T) {
 			t.Errorf("ParseQuery(%q) err = %v, wantErr %t", tt.in, err, tt.wantErr)
 			continue
 		}
-		if diff := cmp.Diff(tt.want, got); diff != "" {
+		if diff := cmp.Diff(tt.want, got, comparePatterns); diff != "" {
 			t.Errorf("ParseQuery(%q) mismatch (-want +got):\n%s", tt.in, diff)
 		}
-		if again, err := ParseQuery(got.String()); err != nil || !cmp.Equal(got, again) {
+		if again, err := ParseQuery(got.String()); err != nil || !cmp.Equal(got, again, comparePatterns) {
 			t.Errorf("ParseQuery(%q.String()) = %v, %v, want %v", tt.in, again, err, got)
 		}
 	}
@@ -71,6 +95,8 @@ func TestQueryString(t *testing.T) {
 		{"-T a/b,c -X -L 20260328-1", "-T a/b,c -X -L 20260328-1"},
 		{"-t 'loop engineering'", `-t "loop engineering"`},
 		{"-c id,tags -T a -X -T b", "-T a -X -T b -c id,tags"},
+		{"-Fk a -Fv 'x|y' -Fk b", `-Fk a -Fv "x|y" -Fk b`},
+		{`-t '\.go$'`, `-t '\.go$'`},
 		{`-t "it's #1"`, `-t "it's #1"`},
 		{`-t '$5 "deal"'`, `-t '$5 "deal"'`},
 	}
@@ -118,7 +144,7 @@ func TestQueryMatch(t *testing.T) {
 
 func TestQueryMatchFields(t *testing.T) {
 	note, err := ReadNote("20260328-10", strings.NewReader(
-		"---\ntitle: \"Loop Engineering: the principles\"\ntags: a\ndate: 2026-03-28 23:59:59\n---\n"+
+		"---\ntitle: \"Loop Engineering: the principles\"\ntags: a\ndate: 2026-03-28 23:59:59\nstatus: Doing\nempty:\n---\n"+
 			"[[20260101-1-old-title]] [[20260101-20]] [[20260328-10]] [[20260102-1-docs/a.pdf]]"))
 	if err != nil {
 		t.Fatal(err)
@@ -128,10 +154,12 @@ func TestQueryMatchFields(t *testing.T) {
 		want  bool
 	}{
 		{"-t loop", true},
-		{"-t 'Engineering, nope'", true},
+		{"-t '^loop.*principles$'", true},
 		{"-t 'engineering: the'", true},
 		{"-t 'the loop'", false},
-		{"-t nope,PRINCIPLES", true},
+		{"-t 'nope|PRINCIPLES'", true},
+		{"-t '(?-i)PRINCIPLES'", false},
+		{"-t ^engineering", false},
 		{"-t loop -t nope", false},
 		{"-i 20260328-10", true},
 		{"-i 20260328-10-loop-engineering", true},
@@ -158,6 +186,15 @@ func TestQueryMatchFields(t *testing.T) {
 		{"-d 2026 -X -d 2026-04..2026-05 -d 2026-08", true},
 		{"-d 2026 -X -d 2026-04..2026-05 -d 2026-03", false},
 		{"-Fk tags", true},
+		{"-Fk status -Fv '^(new|DOING)$'", true},
+		{"-Fk status -Fv '^do$'", false},
+		{"-Fk title,status -Fv doing", true},
+		{"-Fk empty", true},
+		{"-Fk empty -Fv .", false},
+		{"-Fk nope -Fv .", false},
+		{"-Fk tags -Fk status -Fv nope", false},
+		{"-T a -X -Fk status -Fv done", true},
+		{"-T a -X -Fk status -Fv doing", false},
 		{"-Fk href,date", true},
 		{"-Fk href", false},
 		{"-Fk tag", false},
@@ -186,7 +223,7 @@ func TestSearchOrdersNewestFirst(t *testing.T) {
 	}
 	writeTestNote(t, idDir, "20260402-1.md", "---\ntags: b\n---\n")
 
-	results, _, err := Search(baseDir, Query{Include: []Filter{{FieldTag, []string{"a"}}}})
+	results, _, err := Search(baseDir, Query{Include: []Filter{{Field: FieldTag, Values: []string{"a"}}}})
 	if err != nil {
 		t.Fatalf("Search() err = %v", err)
 	}
@@ -216,7 +253,7 @@ func TestSavedSearchLifecycle(t *testing.T) {
 		}
 		return note
 	}
-	q := Query{Include: []Filter{{FieldTag, []string{"todo"}}}, Columns: []string{"id", "title", "href"}}
+	q := Query{Include: []Filter{{Field: FieldTag, Values: []string{"todo"}}}, Columns: []string{"id", "title", "href"}}
 
 	// Saving fills in the current results and symlinks.
 	note := createNote("A | B")
@@ -225,7 +262,7 @@ func TestSavedSearchLifecycle(t *testing.T) {
 		t.Fatalf("SaveSearch() err = %v", err)
 	}
 	linkDir := filepath.Join(searchDir, board.ID+"-todo-board")
-	nothing, err := SaveSearch(baseDir, "Nothing", Query{Include: []Filter{{FieldTag, []string{"nope"}}}})
+	nothing, err := SaveSearch(baseDir, "Nothing", Query{Include: []Filter{{Field: FieldTag, Values: []string{"nope"}}}})
 	if err != nil {
 		t.Fatalf("SaveSearch() without results err = %v", err)
 	}

@@ -62,7 +62,7 @@ Commands:
   folder     Create a new folder for file storage
   rebuild    Scan notes, report issues, rename files, rebuild symlinks
              Use -r for reverse rebuild: sync tags from filesystem into notes
-  search     Search notes by tag, title, date, ID or link; save and run searches
+  search     Search notes by tag, title, date and more; save and run searches
 ```
 
 **new** creates a note, writes it to `notes/by/id/`, and sets up symlinks:
@@ -119,12 +119,13 @@ gonotes rebuild -r -y  # skip prompts
 
 ```
 gonotes search -T todo/item -T todo/status/doing,todo/status/new -X -T todo/hidden
-gonotes search -t 'loop engineering'      # text in title
+gonotes search -t '^loop|engineering'     # title (regex)
 gonotes search -d 2026-03                 # date: a year, month or day
 gonotes search -d 2026-03..2026-05        # date range
 gonotes search -i 202603                  # ID, or the start of one
 gonotes search -L 20260328-1              # notes linking to 20260328-1 (backlinks)
 gonotes search -Fk href                   # notes that have a href field
+gonotes search -Fk status -Fv 'new|doing' # value of a field (regex)
 gonotes search -T bookmark -X -t draft -T archive
 gonotes search -T bookmark -c title,href  # choose the columns
 gonotes search -T bookmark -md            # markdown table
@@ -134,14 +135,25 @@ gonotes search -T bookmark -files         # only file paths, one per line
 gonotes search                            # all notes
 ```
 
-The filters `-T` (tag), `-t` (title), `-d` (date), `-i` (ID), `-L` (links to) and
-`-Fk` (has frontmatter field) can be repeated and combined. All of them must match;
-commas within one filter separate alternatives. Filters after `-X` exclude
-instead: a note matching any of them is left out.
+| Filter | Matches |
+|---|---|
+| `-T` | tag |
+| `-d` | date |
+| `-i` | ID |
+| `-L` | links to ID |
+| `-Fk` | has frontmatter field |
+| `-t` | title (regex) |
+| `-Fk` + `-Fv` | value of frontmatter field (regex) |
+
+Filters can be repeated and combined, and all of them must match. Filters after
+`-X` exclude instead: a note matching any of them is left out. For alternatives
+within one filter use commas or, in a regex, `|`.
 
 - A tag also matches the tags below it: `todo` matches `todo/item`.
-- Titles match on any part, ignoring case and punctuation. For words in any order,
-  repeat `-t`.
+- Regexes match any part of the text and ignore case, so plain words work too. Use
+  `^` and `$` for the start and end. The
+  [syntax](https://pkg.go.dev/regexp/syntax) is that of Go.
+- `-Fv` applies to the `-Fk` directly before it, and together they are one filter.
 - Date ranges include both ends, so `2026-03..2026-05` runs through 31 May. Leave
   out one end for an open range: `2026-03..` or `..2026-05`. Notes without a valid
   `date` never match.

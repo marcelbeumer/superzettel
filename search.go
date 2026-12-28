@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -37,31 +38,38 @@ const (
 	FieldKey   = "key"
 )
 
-// Filter matches notes of which a field matches at least one of the values.
+// Filter matches notes of which a field matches at least one of the values or,
+// for text, a pattern.
 type Filter struct {
 	Field  string
 	Values []string
+	// Pattern is what the title must match for FieldTitle. For FieldKey it is
+	// optional, and is what the value of the frontmatter field must match.
+	Pattern *regexp.Regexp
 }
 
-// NewFilter returns a filter for a comma separated list of values. How values
-// match depends on the field:
+// NewFilter returns a filter for a comma separated list of values or, for
+// titles, a regular expression. How values match depends on the field:
 //
 //   - tag: the tag itself or any tag below it; "todo" matches "todo/item"
-//   - title: text in the title, ignoring case and punctuation
+//   - title: a regular expression for text in the title, ignoring case
 //   - id: a full note ID, or the start of one such as "202603"
 //   - link: the ID of a note that is linked to
 //   - date: a year, month or day such as "2026-03", or a range of those such as
 //     "2026-03..2026-05", "2026-03.." or "..2026-05"; both ends are included
 //   - key: the name of a frontmatter field that the note has, even if empty
 func NewFilter(field, values string) (Filter, error) {
+	if field == FieldTitle {
+		re, err := compilePattern(values)
+		return Filter{Field: field, Pattern: re}, err
+	}
+
 	f := Filter{Field: field}
 	for _, raw := range strings.Split(values, ",") {
 		v := strings.TrimSpace(raw)
 		switch field {
 		case FieldTag:
 			v = strings.Trim(v, "/")
-		case FieldTitle:
-			v = oneLine(v)
 		case FieldID, FieldLink:
 			v = linkTargetID(v)
 		case FieldKey:
@@ -73,10 +81,10 @@ func NewFilter(field, values string) (Filter, error) {
 		default:
 			return Filter{}, fmt.Errorf("unknown search field %q", field)
 		}
-		if v == "" || field == FieldTitle && slugify(v) == "" {
+		if v == "" {
 			return Filter{}, fmt.Errorf("empty %s in %q", field, values)
 		}
-		if field != FieldTitle && strings.ContainsAny(v, " \t\r\n") {
+		if strings.ContainsAny(v, " \t\r\n") {
 			return Filter{}, fmt.Errorf("invalid %s %q: contains spaces", field, v)
 		}
 		if strings.HasPrefix(v, "-") {
@@ -86,6 +94,27 @@ func NewFilter(field, values string) (Filter, error) {
 		f.Values = append(f.Values, v)
 	}
 	return f, nil
+}
+
+const ignoreCase = "(?i)"
+
+// compilePattern compiles a regular expression that ignores case.
+func compilePattern(s string) (*regexp.Regexp, error) {
+	if s == "" {
+		return nil, errors.New("empty pattern")
+	}
+	if strings.HasPrefix(s, "-") {
+		return nil, fmt.Errorf("invalid pattern %q: starts with a dash", s)
+	}
+	if _, err := regexp.Compile(s); err != nil {
+		return nil, err // without the added prefix in the message
+	}
+	return regexp.Compile(ignoreCase + s)
+}
+
+// patternText returns the text that re was compiled from by compilePattern.
+func patternText(re *regexp.Regexp) string {
+	return strings.TrimPrefix(re.String(), ignoreCase)
 }
 
 // cutDateRange splits a date range into its ends, which are empty when open. A
@@ -137,7 +166,7 @@ func matchDateRange(date time.Time, s string) bool {
 // filterFlags are the command line flags for each field.
 var filterFlags = []struct{ name, field, usage string }{
 	{"T", FieldTag, "filter by `tag`, including the tags below it"},
-	{"t", FieldTitle, "filter by `text` in the title"},
+	{"t", FieldTitle, "filter by `regex` in the title, ignoring case"},
 	{"i", FieldID, "filter by `id`, or the start of one (202603)"},
 	{"L", FieldLink, "filter by notes that link to `id`"},
 	{"d", FieldDate, "filter by `date` (2026, 2026-03, 2026-03-28) or range (2026-03..2026-05, 2026-03.., ..2026-05)"},
@@ -148,22 +177,30 @@ var filterFlags = []struct{ name, field, usage string }{
 func (f Filter) String() string {
 	for _, ff := range filterFlags {
 		if ff.field == f.Field {
-			return "-" + ff.name + " " + quoteArg(strings.Join(f.Values, ","))
+			if f.Field == FieldTitle {
+				return "-" + ff.name + " " + quoteArg(patternText(f.Pattern))
+			}
+			s := "-" + ff.name + " " + quoteArg(strings.Join(f.Values, ","))
+			if f.Pattern != nil {
+				s += " -Fv " + quoteArg(patternText(f.Pattern))
+			}
+			return s
 		}
 	}
 	return ""
 }
 
-// Match reports whether note matches any of the values of f.
+// Match reports whether note matches f.
 func (f Filter) Match(note *Note) bool {
+	if f.Field == FieldTitle {
+		return f.Pattern.MatchString(note.Title)
+	}
 	return slices.ContainsFunc(f.Values, func(v string) bool {
 		switch f.Field {
 		case FieldTag:
 			return slices.ContainsFunc(note.Tags, func(tag string) bool {
 				return tag == v || strings.HasPrefix(tag, v+"/")
 			})
-		case FieldTitle:
-			return strings.Contains(note.Slug, slugify(v))
 		case FieldID:
 			if reIDPrefix.MatchString(v) {
 				return note.ID == v // so that 20260328-1 doesn't match 20260328-10
@@ -176,8 +213,8 @@ func (f Filter) Match(note *Note) bool {
 		case FieldDate:
 			return matchDateRange(note.Date, v)
 		case FieldKey:
-			_, ok := note.Frontmatter.Get(v)
-			return ok
+			value, ok := note.Frontmatter.Get(v)
+			return ok && (f.Pattern == nil || f.Pattern.MatchString(value))
 		}
 		return false
 	})
@@ -198,22 +235,40 @@ type Query struct {
 func QueryFlags(fs *flag.FlagSet) func() (Query, error) {
 	var q Query
 	excluding := false
+	var fieldFilter *Filter // set directly after -Fk, for -Fv to complete
 	for _, ff := range filterFlags {
 		fs.Func(ff.name, ff.usage, func(v string) error {
 			f, err := NewFilter(ff.field, v)
 			if err != nil {
 				return err
 			}
+			filters := &q.Include
 			if excluding {
-				q.Exclude = append(q.Exclude, f)
-			} else {
-				q.Include = append(q.Include, f)
+				filters = &q.Exclude
+			}
+			*filters = append(*filters, f)
+			fieldFilter = nil
+			if f.Field == FieldKey {
+				fieldFilter = &(*filters)[len(*filters)-1]
 			}
 			return nil
 		})
 	}
+	fs.Func("Fv", "with -Fk directly before it: the field's value must match `regex`, ignoring case", func(v string) error {
+		if fieldFilter == nil {
+			return errors.New("must directly follow -Fk")
+		}
+		re, err := compilePattern(v)
+		if err != nil {
+			return err
+		}
+		fieldFilter.Pattern = re
+		fieldFilter = nil
+		return nil
+	})
 	fs.BoolFunc("X", "exclude: all filters after this flag must not match", func(string) error {
 		excluding = true
+		fieldFilter = nil
 		return nil
 	})
 	fs.Func("c", "show only these `columns`: id, title or any frontmatter field (default id,title)", func(v string) error {
@@ -222,6 +277,7 @@ func QueryFlags(fs *flag.FlagSet) func() (Query, error) {
 			return errors.New("no columns given")
 		}
 		q.Columns = append(q.Columns, columns...)
+		fieldFilter = nil
 		return nil
 	})
 	return func() (Query, error) {
