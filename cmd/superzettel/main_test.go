@@ -148,7 +148,7 @@ func TestRunSearch(t *testing.T) {
 		}
 	}
 
-	if got, want := run("-T", "todo/doing", "-c", "id,tags:todo"), "ID           TODO\n20260101-10  doing\n"; got != want {
+	if got, want := run("-T", "todo/doing", "-c", "id,tags/todo"), "ID           TODO\n20260101-10  doing\n"; got != want {
 		t.Errorf("tag column = %q, want %q", got, want)
 	}
 

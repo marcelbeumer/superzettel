@@ -171,13 +171,13 @@ superzettel search -Fk href -c href -tsv      # just the URLs
 superzettel search -c id,title,href -tsv | fzf
 ```
 
-To show only a part of the tags, use `tags:` with the tag to look below:
+To show only a part of the tags, use `tags/` with the tag to look below:
 
 ```
-superzettel search -T todo/item -c id,title,tags:todo/topic,tags:todo/status
+superzettel search -T todo/item -c id,title,tags/todo/topic,tags/todo/status
 ```
 
-For a note tagged `todo/topic/study`, the column `tags:todo/topic` is titled `topic`
+For a note tagged `todo/topic/study`, the column `tags/todo/topic` is titled `topic`
 and shows `study`. Several matching tags are separated by commas, and the column is
 empty if there are none.
 
@@ -185,7 +185,7 @@ empty if there are none.
 or `:desc`:
 
 ```
-superzettel search -T todo/item -s tags:todo/priority,date:desc
+superzettel search -T todo/item -s tags/todo/priority,date:desc
 ```
 
 It accepts the same columns as `-c`, also ones that aren't shown. Later columns

@@ -69,18 +69,25 @@ func TestParseQuery(t *testing.T) {
 			Columns: []string{"id", "tags", "x", "y"},
 		}},
 		{in: "-c ,", wantErr: true},
-		{in: "-c id,tags:todo/topic", want: Query{Columns: []string{"id", "tags:todo/topic"}}},
-		{in: "-c tags:", wantErr: true},
-		{in: "-T a -s tags:todo/priority,date:desc -s title:asc,tags:desc", want: Query{
+		{in: "-c id,tags/todo/topic", want: Query{Columns: []string{"id", "tags/todo/topic"}}},
+		{in: "-c tags/", wantErr: true},
+		{in: "-T a -s tags/todo/priority,date:desc -s title:asc,tags:desc", want: Query{
 			Include: []Filter{{Field: FieldTag, Values: []string{"a"}}},
-			Sort:    []SortKey{{Column: "tags:todo/priority"}, {Column: "date", Desc: true}, {Column: "title"}, {Column: "tags", Desc: true}},
+			Sort:    []SortKey{{Column: "tags/todo/priority"}, {Column: "date", Desc: true}, {Column: "title"}, {Column: "tags", Desc: true}},
 		}},
 		{in: "-s ,", wantErr: true},
 		{in: "-s :desc", wantErr: true},
 		{in: "-s date:dsc", wantErr: true},
-		{in: "-s tags:", wantErr: true},
+		{in: "-s tags/", wantErr: true},
+		{in: "-s tags/todo/priority:dsc", wantErr: true},
+		{in: "-s tags:todo/priority:desc", wantErr: true},
+		{in: "-s tags:desc,tags/desc,tags/desc:desc", want: Query{
+			Sort: []SortKey{{Column: "tags", Desc: true}, {Column: "tags/desc"}, {Column: "tags/desc", Desc: true}},
+		}},
 		{in: "-s -T a", wantErr: true},
-		{in: "-c tags:/", wantErr: true},
+		{in: "-c tags//", wantErr: true},
+		{in: "-c tags:todo/topic", wantErr: true},
+		{in: "-c tags:todo", wantErr: true},
 		{in: "-l -c id,query", want: Query{List: true, Columns: []string{"id", "query"}}},
 		{in: "-l -T a", wantErr: true},
 		{in: "-X -T a -l", wantErr: true},
@@ -431,9 +438,9 @@ func TestSearchSort(t *testing.T) {
 		{"-T x", "d a C b"},
 		{"-T x -s title", "a b C d"},
 		{"-T x -s title:desc", "d C b a"},
-		{"-T x -s tags:prio", "d a C b"}, // empty first, ties newest first
-		{"-T x -s tags:prio:desc", "b a C d"},
-		{"-T x -s tags:prio,title:desc", "d C a b"},
+		{"-T x -s tags/prio", "d a C b"}, // empty first, ties newest first
+		{"-T x -s tags/prio:desc", "b a C d"},
+		{"-T x -s tags/prio,title:desc", "d C a b"},
 		{"-T x -s id:asc", "b C a d"},
 	}
 	for _, tt := range tests {
@@ -469,11 +476,11 @@ func TestSearchSort(t *testing.T) {
 func TestTagColumns(t *testing.T) {
 	r := SearchResult{Tags: []string{"todo/item", "todo/topic", "todo/topic/study", "todo/topics/x", "todo/topic/home/garden"}}
 	tests := []struct{ column, header, want string }{
-		{"tags:todo/topic", "topic", "study, home/garden"},
-		{"tags:todo/topic/", "topic", "study, home/garden"},
-		{"tags:todo/topic/home", "home", "garden"},
-		{"tags:todo", "todo", "item, topic, topic/study, topics/x, topic/home/garden"},
-		{"tags:todo/status", "status", ""},
+		{"tags/todo/topic", "topic", "study, home/garden"},
+		{"tags/todo/topic/", "topic", "study, home/garden"},
+		{"tags/todo/topic/home", "home", "garden"},
+		{"tags/todo", "todo", "item, topic, topic/study, topics/x, topic/home/garden"},
+		{"tags/todo/status", "status", ""},
 	}
 	for _, tt := range tests {
 		if got := r.Column(tt.column); got != tt.want {
@@ -484,7 +491,7 @@ func TestTagColumns(t *testing.T) {
 		}
 	}
 	want := "| topic |\n|---|\n| study, home/garden |\n"
-	if got := MarkdownTable([]SearchResult{r}, []string{"tags:todo/topic"}); got != want {
+	if got := MarkdownTable([]SearchResult{r}, []string{"tags/todo/topic"}); got != want {
 		t.Errorf("MarkdownTable() = %q, want %q", got, want)
 	}
 }

@@ -223,7 +223,7 @@ type Query struct {
 	Include []Filter
 	Exclude []Filter
 	// Columns are the fields to show: "id", "title", any frontmatter key, or
-	// "tags:" and a tag to show only the parts of tags below that tag.
+	// "tags/" and a tag to show only the parts of tags below that tag.
 	// With List also "query". See VisibleColumns for the defaults.
 	Columns []string
 	// Sort orders the results. Results that are equal by it, or all if it is
@@ -238,19 +238,19 @@ type SortKey struct {
 }
 
 // parseSortKey parses a column optionally followed by a direction, such as
-// "title" or "tags:todo/priority:desc".
+// "title" or "tags/todo/priority:desc".
 func parseSortKey(s string) (SortKey, error) {
 	column, desc := strings.CutSuffix(s, ":desc")
 	if !desc {
 		column = strings.TrimSuffix(s, ":asc")
 	}
-	tag, isTag := tagColumn(column)
-	switch {
-	case column == "" || strings.HasPrefix(column, "-"):
+	if column == "" || strings.HasPrefix(column, "-") {
 		return SortKey{}, fmt.Errorf("invalid sort column %q", s)
-	case isTag && tag == "":
-		return SortKey{}, fmt.Errorf("missing tag in column %q, want for example tags:todo/topic", s)
-	case !isTag && strings.Contains(column, ":"):
+	}
+	if err := validateColumn(column); err != nil {
+		return SortKey{}, err
+	}
+	if strings.Contains(column, ":") {
 		return SortKey{}, fmt.Errorf("invalid sort direction in %q, want :asc or :desc", s)
 	}
 	return SortKey{Column: column, Desc: desc}, nil
@@ -318,14 +318,14 @@ func QueryFlags(fs *flag.FlagSet) func() (Query, error) {
 		return nil
 	})
 	fs.BoolVar(&q.List, "l", false, "list the searches embedded in notes, instead of notes")
-	fs.Func("c", "show only these `columns`: id, title, any frontmatter field, tags:todo/topic for the part of tags below todo/topic, and with -l also query (default id,title or id,title,query)", func(v string) error {
+	fs.Func("c", "show only these `columns`: id, title, any frontmatter field, tags/todo/topic for the part of tags below todo/topic, and with -l also query (default id,title or id,title,query)", func(v string) error {
 		columns := ParseTags(v)
 		if len(columns) == 0 {
 			return errors.New("no columns given")
 		}
 		for _, c := range columns {
-			if tag, ok := tagColumn(c); ok && tag == "" {
-				return fmt.Errorf("missing tag in column %q, want for example tags:todo/topic", c)
+			if err := validateColumn(c); err != nil {
+				return err
 			}
 		}
 		q.Columns = append(q.Columns, columns...)
@@ -693,14 +693,25 @@ func compareIDs(a, b string) int {
 	return cmp.Or(strings.Compare(ma[1], mb[1]), cmp.Compare(na, nb))
 }
 
-// tagColumn returns the tag of a column such as "tags:todo/topic".
+// tagColumn returns the tag of a column such as "tags/todo/topic".
 func tagColumn(column string) (tag string, ok bool) {
-	tag, ok = strings.CutPrefix(column, "tags:")
+	tag, ok = strings.CutPrefix(column, "tags/")
 	return strings.Trim(tag, "/"), ok
 }
 
+func validateColumn(column string) error {
+	if tag, ok := tagColumn(column); ok && tag == "" {
+		return fmt.Errorf("missing tag in column %q, want for example tags/todo/topic", column)
+	}
+	// The former notation, which would silently give empty values.
+	if tag, ok := strings.CutPrefix(column, "tags:"); ok {
+		return fmt.Errorf("invalid column %q, use tags/%s", column, tag)
+	}
+	return nil
+}
+
 // ColumnHeader returns the text to show above a query column. For columns such
-// as "tags:todo/topic" that is the last part of the tag.
+// as "tags/todo/topic" that is the last part of the tag.
 func ColumnHeader(column string) string {
 	if tag, ok := tagColumn(column); ok {
 		return tag[strings.LastIndex(tag, "/")+1:]
