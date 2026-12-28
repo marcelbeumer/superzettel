@@ -31,7 +31,6 @@ Recognized frontmatter fields:
   are excluded from broken-link checking during `rebuild`. Patterns use
   `filepath.Match` syntax (`*` matches within a single path segment, `?` matches
   one character). Example: `ignore-links: 20260403-99, drafts/*`
-- **search** -- turns the note into a saved search, see [Saved searches](#saved-searches)
 
 All other frontmatter fields are preserved but ignored.
 
@@ -48,7 +47,6 @@ Source of truth is `notes/by/id/`. Symlinks are derived from frontmatter:
 ```
 notes/by/id/20260328-1-my-note.md                   # the actual file
 notes/by/tags/programming/go/20260328-1-my-note.md  # symlink
-notes/by/search/20260328-2-go-notes/20260328-1-my-note.md  # symlink (saved search)
 ```
 
 Files are stored in `files/` using ID-based folder names:
@@ -68,7 +66,7 @@ Commands:
   folder     Create a new folder for file storage
   rebuild    Scan notes, report issues, rename files, rebuild symlinks
              Use -r for reverse rebuild: sync tags from filesystem into notes
-  search     Search notes by tag, title, date and more; save and run searches
+  search     Search notes by tag, title, date and more
 ```
 
 **new** creates a note, writes it to `notes/by/id/`, and sets up symlinks:
@@ -173,49 +171,42 @@ superzettel search -Fk href -c href -tsv      # just the URLs
 superzettel search -c id,title,href -tsv | fzf
 ```
 
-### Saved searches
+### Searches in notes
 
-`-s` saves a search as a note, which can then be run by name:
-
-```
-superzettel search -s "Todo board" -T todo/item -T todo/status/doing,todo/status/new -c id,title,tags
-superzettel search todo-board
-superzettel search todo-board -json
-superzettel search 20260328-2                 # by ID
-```
-
-The name is the slug of the note title. If several searches share a name, use the
-ID instead. Any note with a `search` field is a saved search:
+To embed a search in a note, add these two lines to its body and run `rebuild`:
 
 ```
----
-title: Todo board
-search: -T todo/item -T todo/status/doing,todo/status/new -X -T todo/hidden -c id,title,tags
----
-
-My own text.
-
-<!-- search:begin -->
+<!-- search:begin -T todo/item -T todo/status/doing,todo/status/new -c id,title,tags -->
 <!-- search:end -->
 ```
 
-The `search` field holds filters and columns, written exactly as on the command
-line. Quote values with spaces: `-t "loop engineering"`. If a value contains `: `
-or ` #`, YAML needs quotes around the whole line too:
-`search: '-t "loop: engineering"'`
+The first line takes filters and columns, written exactly as on the command line.
+The results are written between the two lines as a markdown table, leaving out the
+note itself. Text outside them is never changed. A note can have several searches.
 
-To list all saved searches with their filters, or save that as an overview note:
+- The begin line can't be split over several lines. Quote values with spaces:
+  `-t "loop engineering"`. A value can't contain `-->`.
+- Lines in fenced code blocks are ignored.
+- Results are updated by `rebuild` (which asks before changing notes), not by `new`.
+
+To update the results and print a note:
 
 ```
-superzettel search -Fk search -c id,title,search
-superzettel search -s "All searches" -Fk search -c id,title,search
+superzettel rebuild -y && cat notes/by/id/20260328-2-*.md
 ```
 
-Each saved search gets a directory in `notes/by/search/`, named like its note, with
-symlinks to the matching notes. If the note contains the two marker lines, the
-results are also written between them; text outside the markers is never changed.
-Remove the markers to turn this off.
+`-l` lists the embedded searches instead of notes. It works with `-c` and the output
+flags, but not with filters. The columns are `id`, `title` and `query` by default,
+and any frontmatter field of the note can be shown too:
 
-Saving a search fills in its symlinks and results. After that they are updated by
-`rebuild` (which asks before changing notes), not by `new`. `superzettel search`
-itself always reads the notes directly, so its output is never outdated.
+```
+superzettel search -l
+superzettel search -l -c title,query -tsv
+```
+
+Such a list can be embedded as well, for an overview of all searches:
+
+```
+<!-- search:begin -l -->
+<!-- search:end -->
+```

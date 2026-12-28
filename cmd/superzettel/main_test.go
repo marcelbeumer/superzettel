@@ -148,45 +148,30 @@ func TestRunSearch(t *testing.T) {
 		}
 	}
 
-	// A saved search gives the same output, including its columns.
-	run(append([]string{"-s", "My Search"}, query...)...)
-	if got := run("my-search"); got != wantTable {
-		t.Errorf("saved search = %q, want %q", got, wantTable)
-	}
-	if got := run("-files", "my-search"); got != wantFiles {
-		t.Errorf("saved search files = %q, want %q", got, wantFiles)
-	}
-
-	// Search notes can be listed with their filters.
-	want := "| title | search |\n|---|---|\n| My Search | -T todo/new,todo/doing -X -T hidden -c id,title,tags |\n"
-	if got := run("-md", "-Fk", "search", "-c", "title,search"); got != want {
-		t.Errorf("list of searches = %q, want %q", got, want)
-	}
-
-	// Columns given on the command line replace the saved ones.
-	if got, want := run("-c", "title", "my-search"), "TITLE\nLonger title\nOne\n"; got != want {
-		t.Errorf("saved search with -c = %q, want %q", got, want)
-	}
-
-	// Flags work before, after and around the name.
-	for _, args := range [][]string{
-		{"-tsv", "-c", "title", "my-search"},
-		{"my-search", "-tsv", "-c", "title"},
-		{"-c", "title", "my-search", "-tsv"},
-	} {
-		if got, want := run(args...), "Longer title\nOne\n"; got != want {
-			t.Errorf("runSearch(%v) = %q, want %q", args, got, want)
-		}
-	}
-
-	// Every filter survives saving. The link comes from outside the results.
-	linker := "---\ntitle: Linker\n---\n[[20260101-1]]\n"
-	if err := os.WriteFile(filepath.Join(idDir, "20260101-3-linker.md"), []byte(linker), 0o644); err != nil {
+	// Embedded searches can be listed. A note with several is one file.
+	const wantQuery = "-T todo/new,todo/doing -X -T hidden"
+	embedded := "---\ntitle: Board\n---\n<!-- search:begin " + wantQuery + " -->\n<!-- search:end -->\n<!-- search:begin -l -->\n<!-- search:end -->\n"
+	if err := os.WriteFile(filepath.Join(idDir, "20260102-1-board.md"), []byte(embedded), 0o644); err != nil {
 		t.Fatalf("WriteFile() err = %v", err)
 	}
-	run("-s", "Links", "-L", "20260101-1", "-i", "2026", "-X", "-t", "some thing", "-T", "hidden")
-	if got, want := run("-files", "links"), "notes/by/id/20260101-3-linker.md\n"; got != want {
-		t.Errorf("saved link search = %q, want %q", got, want)
+	want := "ID          TITLE  QUERY\n" +
+		"20260102-1  Board  " + wantQuery + "\n" +
+		"20260102-1  Board  -l\n"
+	if got := run("-l"); got != want {
+		t.Errorf("list of searches = %q, want %q", got, want)
+	}
+	if got, want := run("-l", "-tsv", "-c", "query"), wantQuery+"\n-l\n"; got != want {
+		t.Errorf("tsv list = %q, want %q", got, want)
+	}
+	if got, want := run("-l", "-files"), "notes/by/id/20260102-1-board.md\n"; got != want {
+		t.Errorf("files of searches = %q, want %q", got, want)
+	}
+	var searches []struct{ ID, Title, Query string }
+	if err := json.Unmarshal([]byte(run("-l", "-json")), &searches); err != nil {
+		t.Fatalf("Unmarshal() err = %v", err)
+	}
+	if len(searches) != 2 || searches[0].Query != wantQuery || searches[0].Title != "Board" {
+		t.Errorf("json list = %v", searches)
 	}
 }
 
@@ -199,13 +184,8 @@ func TestRunSearchValidations(t *testing.T) {
 		{[]string{"-md", "-json"}, "use only one of"},
 		{[]string{"-json", "-files"}, "use only one of"},
 		{[]string{"-tsv", "-md"}, "use only one of"},
-		{[]string{"-s", "Title", "-T", "a", "-tsv"}, "cannot combine -s"},
-		{[]string{"-s", "Title", "-T", "a", "-files"}, "cannot combine -s"},
-		{[]string{"-T", "a", "name"}, "cannot combine"},
-		{[]string{"one", "-json", "two"}, "expected one saved search name, got: one two"},
-		{[]string{"name", "-T", "a"}, "cannot combine"},
-		{[]string{"-s", "Title"}, "empty query"},
-		{[]string{"-s", "", "-T", "a"}, "title must contain"},
+		{[]string{"-T", "a", "name"}, `unexpected argument "name"`},
+		{[]string{"-l", "-T", "a"}, "cannot combine -l"},
 		{[]string{"-T", ""}, "empty tag"},
 		{[]string{"-T", "a,"}, "empty tag"},
 		{[]string{"-T", "a b"}, "contains spaces"},

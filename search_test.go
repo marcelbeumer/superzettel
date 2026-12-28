@@ -69,6 +69,9 @@ func TestParseQuery(t *testing.T) {
 			Columns: []string{"id", "tags", "x", "y"},
 		}},
 		{in: "-c ,", wantErr: true},
+		{in: "-l -c id,query", want: Query{List: true, Columns: []string{"id", "query"}}},
+		{in: "-l -T a", wantErr: true},
+		{in: "-X -T a -l", wantErr: true},
 		{in: "-d ..", wantErr: true},
 		{in: "-d 2026-3", wantErr: true},
 		{in: "-d 2026-02-30", wantErr: true},
@@ -236,139 +239,24 @@ func TestSearchOrdersNewestFirst(t *testing.T) {
 	}
 }
 
-func TestSavedSearchLifecycle(t *testing.T) {
+func TestListSearches(t *testing.T) {
 	baseDir := t.TempDir()
 	idDir := filepath.Join(baseDir, "notes", "by", "id")
-	searchDir := filepath.Join(baseDir, "notes", "by", "search")
+	writeTestNote(t, idDir, "20260101-2.md", "<!-- search:begin -T b -->\n"+searchBlockEnd+"\n<!-- search:begin -T a -->\n"+searchBlockEnd+"\n")
+	writeTestNote(t, idDir, "20260101-10.md", "<!-- search:begin -l -->\n"+searchBlockEnd+"\n")
+	writeTestNote(t, idDir, "20260101-11.md", "No search\n")
 
-	createNote := func(title string) *Note {
-		t.Helper()
-		note, _, err := CreateNote(baseDir, nil, PrepareOptions{
-			Title:            title,
-			Tags:             []string{"todo/item"},
-			ExtraFrontmatter: []FrontmatterField{{Key: "href", Value: "https://example.com"}},
-		}, false)
-		if err != nil {
-			t.Fatalf("CreateNote() err = %v", err)
-		}
-		return note
+	results, errs, err := Search(baseDir, Query{List: true})
+	if err != nil || len(errs) != 0 {
+		t.Fatalf("Search() errs = %v, err = %v", errs, err)
 	}
-	q := Query{Include: []Filter{{Field: FieldTag, Values: []string{"todo"}}}, Columns: []string{"id", "title", "href"}}
-
-	// Saving fills in the current results and symlinks.
-	note := createNote("A | B")
-	board, err := SaveSearch(baseDir, "Todo board", q)
-	if err != nil {
-		t.Fatalf("SaveSearch() err = %v", err)
+	var got []string
+	for _, r := range results {
+		got = append(got, r.Column("id")+" "+r.Column("query"))
 	}
-	linkDir := filepath.Join(searchDir, board.ID+"-todo-board")
-	nothing, err := SaveSearch(baseDir, "Nothing", Query{Include: []Filter{{Field: FieldTag, Values: []string{"nope"}}}})
-	if err != nil {
-		t.Fatalf("SaveSearch() without results err = %v", err)
-	}
-	if _, err := os.Stat(filepath.Join(searchDir, nothing.ID+"-nothing")); err != nil {
-		t.Errorf("directory of search without results: %v", err)
-	}
-
-	filename := NoteFilename(note.ID, note.Slug)
-	resolved, err := filepath.EvalSymlinks(filepath.Join(linkDir, filename))
-	if err != nil {
-		t.Fatalf("search symlink: %v", err)
-	}
-	want, err := filepath.EvalSymlinks(filepath.Join(idDir, filename))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if resolved != want {
-		t.Errorf("search symlink resolves to %q, want %q", resolved, want)
-	}
-
-	boardPath := filepath.Join(idDir, NoteFilename(board.ID, board.Slug))
-	data, err := os.ReadFile(boardPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	wantRow := "| id | title | href |\n|---|---|---|\n| [[" + note.ID + `]] | A \| B | https://example.com |` + "\n" + searchBlockEnd
-	if !strings.Contains(string(data), wantRow) {
-		t.Errorf("board note = %q, want substring %q", data, wantRow)
-	}
-
-	// Creating a note leaves searches alone until the next rebuild.
-	later := createNote("Later")
-	laterLink := filepath.Join(linkDir, NoteFilename(later.ID, later.Slug))
-	if _, err := os.Lstat(laterLink); !os.IsNotExist(err) {
-		t.Errorf("search symlink before rebuild: err = %v, want not exist", err)
-	}
-	after, err := os.ReadFile(boardPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if diff := cmp.Diff(string(data), string(after)); diff != "" {
-		t.Errorf("CreateNote() changed the search note (-want +got):\n%s", diff)
-	}
-
-	// Once the note is gone, its generated link isn't reported as broken.
-	if err := os.Remove(filepath.Join(idDir, filename)); err != nil {
-		t.Fatal(err)
-	}
-	report, err := ScanNotes(baseDir)
-	if err != nil {
-		t.Fatalf("ScanNotes() err = %v", err)
-	}
-	if len(report.BrokenLinks) != 0 {
-		t.Errorf("BrokenLinks = %v, want none", report.BrokenLinks)
-	}
-
-	if err := RebuildSymlinks(baseDir); err != nil {
-		t.Fatalf("RebuildSymlinks() err = %v", err)
-	}
-	if _, err := os.Stat(laterLink); err != nil {
-		t.Errorf("search symlink after rebuild: %v", err)
-	}
-	if _, err := os.Lstat(filepath.Join(linkDir, filename)); !os.IsNotExist(err) {
-		t.Errorf("stale search symlink: err = %v, want not exist", err)
-	}
-}
-
-func TestSavedSearchesWithSameName(t *testing.T) {
-	baseDir := t.TempDir()
-	idDir := filepath.Join(baseDir, "notes", "by", "id")
-	writeTestNote(t, idDir, "20260101-1-x.md", "---\ntags: a\n---\n")
-	writeTestNote(t, idDir, "20260101-2-s.md", "---\ntitle: S\nsearch: -T a\n---\n")
-	writeTestNote(t, idDir, "20260101-3-s.md", "---\ntitle: S\nsearch: -X -T a\n---\n")
-
-	report, err := ScanNotes(baseDir)
-	if err != nil {
-		t.Fatalf("ScanNotes() err = %v", err)
-	}
-	if len(report.Errors) != 0 {
-		t.Errorf("ScanNotes() errors = %v, want none", report.Errors)
-	}
-	if err := RebuildSymlinks(baseDir); err != nil {
-		t.Fatalf("RebuildSymlinks() err = %v", err)
-	}
-	for _, path := range []string{"20260101-2-s/20260101-1-x.md", "20260101-3-s/20260101-2-s.md"} {
-		if _, err := os.Stat(filepath.Join(baseDir, "notes", "by", "search", path)); err != nil {
-			t.Errorf("search symlink: %v", err)
-		}
-	}
-
-	_, _, _, err = RunSavedSearch(baseDir, "s")
-	if err == nil || !strings.Contains(err.Error(), "20260101-2-s") || !strings.Contains(err.Error(), "20260101-3-s") {
-		t.Errorf("RunSavedSearch(s) err = %v, want both candidates", err)
-	}
-	for _, name := range []string{"20260101-3", "20260101-3-s", "20260101-3-old-title"} {
-		s, _, _, err := RunSavedSearch(baseDir, name)
-		if err != nil {
-			t.Errorf("RunSavedSearch(%q) err = %v", name, err)
-			continue
-		}
-		if s.NoteID != "20260101-3" {
-			t.Errorf("RunSavedSearch(%q) ID = %q, want 20260101-3", name, s.NoteID)
-		}
-	}
-	if _, _, _, err := RunSavedSearch(baseDir, "nope"); err == nil {
-		t.Error("RunSavedSearch(nope) err = <nil>, want error")
+	want := []string{"20260101-10 -l", "20260101-2 -T b", "20260101-2 -T a"}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("Search() mismatch (-want +got):\n%s", diff)
 	}
 }
 
@@ -377,12 +265,16 @@ func TestUpdateSearchNotes(t *testing.T) {
 	idDir := filepath.Join(baseDir, "notes", "by", "id")
 	writeTestNote(t, idDir, "20260101-1-x.md", "---\ntitle: X\ntags: a\n---\n")
 
-	const head = "---\ntitle: S\ntags: a\nsearch:   '-T a -c title,tags' # comment\n---\nBefore\n" + searchBlockBegin + "\n"
-	const tail = searchBlockEnd + "\nAfter\n\n"
-	writeTestNote(t, idDir, "20260101-2-s.md", head+"old\n"+tail)
-	const noMarkers = "---\ntitle: Plain\nsearch: -T a\n---\nBody\n"
-	writeTestNote(t, idDir, "20260101-3-plain.md", noMarkers)
-	writeTestNote(t, idDir, "20260101-4-bad.md", "---\ntitle: Bad\nsearch: -T a\n---\n"+searchBlockBegin+"\nkeep\n")
+	// One note with several searches, an invalid one and an example in code.
+	const (
+		one    = "---\ntitle: S\ntags:   'a' # comment\n---\nBefore\n<!-- search:begin -T a -c title,tags -->\n"
+		middle = searchBlockEnd + "\nMiddle\n```\n<!-- search:begin -T a -->\n```\n<!-- search:begin -nope -->\nkeep\n" +
+			searchBlockEnd + "\n<!-- search:begin -l -->\n"
+		after = searchBlockEnd + "\nAfter\n\n"
+	)
+	writeTestNote(t, idDir, "20260101-2-s.md", one+"old\n"+middle+after)
+	const unclosed = "<!-- search:begin -T a -->\nkeep\n"
+	writeTestNote(t, idDir, "20260101-3.md", unclosed)
 
 	read := func(name string) string {
 		t.Helper()
@@ -394,67 +286,102 @@ func TestUpdateSearchNotes(t *testing.T) {
 	}
 
 	for _, dryRun := range []bool{true, false} {
-		updated, errs, err := UpdateSearchNotes(baseDir, dryRun)
+		updated, err := UpdateSearchNotes(baseDir, dryRun)
 		if err != nil {
 			t.Fatalf("UpdateSearchNotes(dryRun=%t) err = %v", dryRun, err)
 		}
 		if diff := cmp.Diff([]string{"20260101-2-s.md"}, updated); diff != "" {
 			t.Errorf("UpdateSearchNotes(dryRun=%t) mismatch (-want +got):\n%s", dryRun, diff)
 		}
-		if len(errs) != 1 || errs[0].Filename != "20260101-4-bad.md" {
-			t.Errorf("UpdateSearchNotes(dryRun=%t) errs = %v, want one for the bad note", dryRun, errs)
-		}
-		if dryRun && read("20260101-2-s.md") != head+"old\n"+tail {
+		if dryRun && read("20260101-2-s.md") != one+"old\n"+middle+after {
 			t.Error("dry run changed the note")
 		}
 	}
 
-	// Everything outside the block is intact, and the note doesn't list itself.
-	want := head + "| title | tags |\n|---|---|\n| X | a |\n" + tail
+	// Everything outside the results is intact, and the note doesn't list itself
+	// except in the list of searches.
+	want := one + "| title | tags |\n|---|---|\n| X | a |\n" + middle +
+		"| id | title | query |\n|---|---|---|\n" +
+		"| [[20260101-2]] | S | `-T a -c title,tags` |\n" +
+		"| [[20260101-2]] | S | `-l` |\n" + after
 	if diff := cmp.Diff(want, read("20260101-2-s.md")); diff != "" {
 		t.Errorf("note mismatch (-want +got):\n%s", diff)
 	}
-	if got := read("20260101-3-plain.md"); got != noMarkers {
-		t.Errorf("note without markers = %q, want unchanged", got)
+	if got := read("20260101-3.md"); got != unclosed {
+		t.Errorf("note without end marker = %q, want unchanged", got)
 	}
 
-	updated, _, err := UpdateSearchNotes(baseDir, false)
+	updated, err := UpdateSearchNotes(baseDir, false)
 	if err != nil || len(updated) != 0 {
 		t.Errorf("second UpdateSearchNotes() = %v, %v, want no changes", updated, err)
 	}
 }
 
-func TestScanNotesReportsInvalidSearches(t *testing.T) {
-	baseDir := t.TempDir()
-	idDir := filepath.Join(baseDir, "notes", "by", "id")
-	writeTestNote(t, idDir, "20260101-1-s.md", "---\ntitle: S\nsearch: -T a\n---\n")
-	writeTestNote(t, idDir, "20260101-3-empty.md", "---\ntitle: Empty\nsearch:\n---\n")
-	writeTestNote(t, idDir, "20260101-4-flag.md", "---\ntitle: Flag\nsearch: -T a -files\n---\n")
-
-	report, err := ScanNotes(baseDir)
-	if err != nil {
-		t.Fatalf("ScanNotes() err = %v", err)
+func TestInvalidSearches(t *testing.T) {
+	const end = "\n" + searchBlockEnd + "\n"
+	tests := []struct{ body, want string }{
+		{"<!-- search:begin -->" + end, "without filters"},
+		{"<!-- search:begin -c id -->" + end, "without filters"},
+		{"<!-- search:begin name -T a -->" + end, `unexpected "name"`},
+		{"<!-- search:begin -T a -files -->" + end, "not defined: -files"},
+		{"<!-- search:begin -T a --> x -->" + end, "cannot contain -->"},
+		{"<!-- search:begin -T a -->", "missing " + searchBlockEnd},
+		{"<!-- search:begin -T a -->\n<!-- search:begin -T b -->" + end, "missing " + searchBlockEnd},
+		{end, "unexpected " + searchBlockEnd},
 	}
-	got := map[string]string{}
-	for _, e := range report.Errors {
-		got[e.Filename] = e.Message
-	}
-	for name, want := range map[string]string{
-		"20260101-3-empty.md": "empty",
-		"20260101-4-flag.md":  "not defined: -files",
-	} {
-		if !strings.Contains(got[name], want) {
-			t.Errorf("error for %s = %q, want substring %q", name, got[name], want)
+	for _, tt := range tests {
+		baseDir := t.TempDir()
+		writeTestNote(t, filepath.Join(baseDir, "notes", "by", "id"), "20260101-1.md", tt.body)
+		report, err := ScanNotes(baseDir)
+		if err != nil {
+			t.Fatalf("ScanNotes() err = %v", err)
 		}
-	}
-	if len(got) != 2 {
-		t.Errorf("Errors = %v, want 2", report.Errors)
+		if len(report.Errors) != 1 || !strings.Contains(report.Errors[0].Message, tt.want) {
+			t.Errorf("ScanNotes() errors for %q = %v, want substring %q", tt.body, report.Errors, tt.want)
+		}
+		if _, _, err := CreateNote(t.TempDir(), strings.NewReader(tt.body), PrepareOptions{}, false); err == nil {
+			t.Errorf("CreateNote(%q) err = <nil>, want error", tt.body)
+		}
 	}
 }
 
-func TestCreateNoteRejectsInvalidSearch(t *testing.T) {
-	_, _, err := CreateNote(t.TempDir(), strings.NewReader("---\nsearch: old/style\n---\n"), PrepareOptions{}, false)
-	if err == nil {
-		t.Error("CreateNote() err = <nil>, want error")
+func TestFindSearchBlocksIgnoresCode(t *testing.T) {
+	const block = "<!-- search:begin -T a -->\n" + searchBlockEnd + "\n"
+	tests := []struct {
+		text string
+		want int
+	}{
+		{block, 1},
+		{strings.ReplaceAll(block, "\n", "\r\n"), 1},
+		{"```\n" + block + "```\n", 0},
+		{"```\n" + block + "```\n" + block, 1},
+		{"~~~md\n```\n" + block + "~~~\n" + block, 1},
+		{"````\n```\n" + block + "````\n" + block, 1},
+		{"```inline```\n" + block, 1},
+		{"<!-- search:beginning -->\n", 0},
+	}
+	for _, tt := range tests {
+		blocks, err := findSearchBlocks(tt.text)
+		if err != nil || len(blocks) != tt.want {
+			t.Errorf("findSearchBlocks(%q) = %v, %v, want %d blocks", tt.text, blocks, err, tt.want)
+		}
+	}
+}
+
+func TestSearchBlockLinksAreIgnored(t *testing.T) {
+	note, err := ReadNote("", strings.NewReader("[[a]]\n<!-- search:begin -t '[[:alpha:]]' -->\n[[b]]\n"+searchBlockEnd+"\n[[c]]\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if diff := cmp.Diff([]string{"a", "c"}, note.InternalLinks); diff != "" {
+		t.Errorf("InternalLinks mismatch (-want +got):\n%s", diff)
+	}
+}
+
+func TestMarkdownTableQuery(t *testing.T) {
+	r := SearchResult{Query: &Query{Include: []Filter{titleFilter("a|`b")}}}
+	want := "| query |\n|---|\n| `` -t 'a\\|`b' `` |\n"
+	if got := MarkdownTable([]SearchResult{r}, []string{"query"}); got != want {
+		t.Errorf("MarkdownTable() = %q, want %q", got, want)
 	}
 }

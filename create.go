@@ -1,6 +1,7 @@
 package superzettel
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -28,10 +29,8 @@ func CreateNote(baseDir string, r io.Reader, opts PrepareOptions, dryRun bool) (
 	}
 	note.ID = id
 
-	if _, ok := note.Frontmatter.Get(searchKey); ok {
-		if _, err := parseSavedSearch(note); err != nil {
-			return nil, nil, fmt.Errorf("create note: %w", err)
-		}
+	if _, errs := embeddedQueries(note); len(errs) > 0 {
+		return nil, nil, fmt.Errorf("create note: %w", errors.Join(errs...))
 	}
 
 	plan := NotePlan(note)

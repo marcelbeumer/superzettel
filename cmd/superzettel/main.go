@@ -23,7 +23,7 @@ Commands:
   folder     Create a new folder for file storage
   rebuild    Scan notes, report issues, rename files, rebuild symlinks
              Use -r for reverse rebuild: sync tags from filesystem into notes
-  search     Search notes by tag, title, date and more; save and run searches
+  search     Search notes by tag, title, date and more
 `
 
 func main() {
@@ -300,11 +300,10 @@ func runReverseRebuild(baseDir string, confirm bool) error {
 // updateSearchNotes refreshes the generated result blocks of search notes,
 // asking first unless confirm is set.
 func updateSearchNotes(baseDir string, confirm bool) error {
-	stale, errs, err := superzettel.UpdateSearchNotes(baseDir, true)
+	stale, err := superzettel.UpdateSearchNotes(baseDir, true)
 	if err != nil {
 		return err
 	}
-	printScanErrors(errs)
 	if len(stale) == 0 {
 		return nil
 	}
@@ -318,7 +317,7 @@ func updateSearchNotes(baseDir string, confirm bool) error {
 		return nil
 	}
 
-	updated, _, err := superzettel.UpdateSearchNotes(baseDir, false)
+	updated, err := superzettel.UpdateSearchNotes(baseDir, false)
 	if err != nil {
 		return err
 	}
@@ -336,16 +335,21 @@ func runSearch(args []string, w io.Writer) error {
 	fs := flag.NewFlagSet("search", flag.ContinueOnError)
 
 	parsedQuery := superzettel.QueryFlags(fs)
-	save := fs.String("s", "", "save the search as a note with this title")
 	asMarkdown := fs.Bool("md", false, "print a markdown table")
 	asJSON := fs.Bool("json", false, "print JSON, including all frontmatter")
 	asTSV := fs.Bool("tsv", false, "print tab separated columns without a header, for use in pipes")
 	asFiles := fs.Bool("files", false, "print only file paths, one per line")
 
 	fs.Usage = func() {
-		fmt.Fprint(os.Stderr, `Usage: superzettel search [flags] [name]
+		fmt.Fprint(os.Stderr, `Usage: superzettel search [flags]
 
-Search notes, or run the saved search with the given name or ID.
+Search notes. The same flags can be used to embed a search in a note, of which
+rebuild updates the results:
+
+  <!-- search:begin -T todo/item -c id,title,tags -->
+  <!-- search:end -->
+
+Use -l to list the embedded searches.
 
 The filters -T, -t, -d, -i, -L and -Fk can be repeated and combined. All must
 match. Filters after -X exclude notes instead: a note matching any of them is
@@ -361,17 +365,10 @@ Flags:
 		fs.PrintDefaults()
 	}
 
-	names, err := parseInterspersed(fs, args)
-	if err != nil {
+	if err := fs.Parse(args); err != nil {
 		return err
 	}
 
-	saving := false
-	fs.Visit(func(f *flag.Flag) {
-		if f.Name == "s" {
-			saving = true
-		}
-	})
 	formats := 0
 	for _, set := range []bool{*asMarkdown, *asJSON, *asTSV, *asFiles} {
 		if set {
@@ -384,15 +381,11 @@ Flags:
 		return err
 	}
 
-	switch {
-	case len(names) > 1:
-		return fmt.Errorf("expected one saved search name, got: %s", strings.Join(names, " "))
-	case len(names) == 1 && (saving || !query.IsEmpty()):
-		return fmt.Errorf("cannot combine the saved search name %q with -s or filters", names[0])
-	case formats > 1:
+	if fs.NArg() > 0 {
+		return fmt.Errorf("unexpected argument %q, filters need a flag such as -T", fs.Arg(0))
+	}
+	if formats > 1 {
 		return fmt.Errorf("use only one of -md, -json, -tsv and -files")
-	case saving && formats > 0:
-		return fmt.Errorf("cannot combine -s with -md, -json, -tsv or -files")
 	}
 
 	baseDir, err := os.Getwd()
@@ -400,44 +393,25 @@ Flags:
 		return fmt.Errorf("get working directory: %w", err)
 	}
 
-	if saving {
-		note, err := superzettel.SaveSearch(baseDir, *save, query)
-		if err != nil {
-			return err
-		}
-		filename := superzettel.NoteFilename(note.ID, note.Slug)
-		_, err = fmt.Fprintln(w, filepath.Join(baseDir, "notes", "by", "id", filename))
-		return err
-	}
-
-	columns := query.Columns
-	var results []superzettel.SearchResult
-	var errs []superzettel.ScanError
-	if len(names) == 1 {
-		var saved *superzettel.SavedSearch
-		saved, results, errs, err = superzettel.RunSavedSearch(baseDir, names[0])
-		if saved != nil && len(columns) == 0 {
-			columns = saved.Query.Columns
-		}
-	} else {
-		results, errs, err = superzettel.Search(baseDir, query)
-	}
+	results, errs, err := superzettel.Search(baseDir, query)
 	printScanErrors(errs)
 	if err != nil {
 		return err
 	}
 
-	if len(columns) == 0 {
-		columns = superzettel.DefaultColumns
-	}
-
+	columns := query.VisibleColumns()
 	switch {
 	case *asJSON:
 		return writeJSON(w, results)
 	case *asTSV:
 		return writeTSV(w, results, columns)
 	case *asFiles:
+		seen := map[string]bool{} // a note can have several searches
 		for _, r := range results {
+			if seen[r.Filename] {
+				continue
+			}
+			seen[r.Filename] = true
 			if _, err := fmt.Fprintln(w, notePath(r)); err != nil {
 				return err
 			}
@@ -454,22 +428,6 @@ Flags:
 // notePath returns the path of a result relative to the working directory.
 func notePath(r superzettel.SearchResult) string {
 	return filepath.Join("notes", "by", "id", r.Filename)
-}
-
-// parseInterspersed parses args with fs and returns the arguments that aren't
-// flags. Unlike fs.Parse, it accepts flags after those arguments.
-func parseInterspersed(fs *flag.FlagSet, args []string) ([]string, error) {
-	var rest []string
-	for {
-		if err := fs.Parse(args); err != nil {
-			return nil, err
-		}
-		if fs.NArg() == 0 {
-			return rest, nil
-		}
-		rest = append(rest, fs.Arg(0))
-		args = fs.Args()[1:]
-	}
 }
 
 func writeTable(w io.Writer, results []superzettel.SearchResult, columns []string) error {
@@ -497,6 +455,7 @@ func writeTSV(w io.Writer, results []superzettel.SearchResult, columns []string)
 
 func writeJSON(w io.Writer, results []superzettel.SearchResult) error {
 	type item struct {
+		Query       string         `json:"query,omitempty"`
 		ID          string         `json:"id"`
 		Title       string         `json:"title"`
 		Path        string         `json:"path"`
@@ -505,13 +464,17 @@ func writeJSON(w io.Writer, results []superzettel.SearchResult) error {
 	}
 	items := make([]item, 0, len(results))
 	for _, r := range results {
-		items = append(items, item{
+		it := item{
 			ID:          r.ID,
 			Title:       r.Title,
 			Path:        notePath(r),
 			Tags:        append([]string{}, r.Tags...),
 			Frontmatter: r.Frontmatter.Values(),
-		})
+		}
+		if r.Query != nil {
+			it.Query = r.Query.String()
+		}
+		items = append(items, it)
 	}
 	enc := json.NewEncoder(w)
 	enc.SetEscapeHTML(false)

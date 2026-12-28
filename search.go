@@ -16,16 +16,10 @@ import (
 	"unicode"
 )
 
-// searchKey is the frontmatter key that turns a note into a saved search.
-const searchKey = "search"
-
-// DefaultColumns are the columns shown for queries that don't set any.
-var DefaultColumns = []string{"id", "title"}
-
-// Marker lines delimiting the generated result block in a search note.
-const (
-	searchBlockBegin = "<!-- search:begin -->"
-	searchBlockEnd   = "<!-- search:end -->"
+// Columns shown for queries that don't set any.
+var (
+	DefaultColumns     = []string{"id", "title"}
+	DefaultListColumns = []string{"id", "title", "query"}
 )
 
 // Fields that a Filter can match on.
@@ -223,11 +217,26 @@ func (f Filter) Match(note *Note) bool {
 // Query selects the notes that match every Include filter and none of the
 // Exclude filters. The zero Query matches every note.
 type Query struct {
+	// List selects the searches embedded in notes instead of notes. It has no
+	// filters.
+	List    bool
 	Include []Filter
 	Exclude []Filter
 	// Columns are the fields to show: "id", "title" or any frontmatter key.
-	// If empty, DefaultColumns apply.
+	// With List also "query". See VisibleColumns for the defaults.
 	Columns []string
+}
+
+// VisibleColumns returns the columns to show, which are the default ones if q
+// doesn't set any.
+func (q Query) VisibleColumns() []string {
+	switch {
+	case len(q.Columns) > 0:
+		return q.Columns
+	case q.List:
+		return DefaultListColumns
+	}
+	return DefaultColumns
 }
 
 // QueryFlags defines the filter and column flags on fs. The returned function gives the
@@ -271,7 +280,8 @@ func QueryFlags(fs *flag.FlagSet) func() (Query, error) {
 		fieldFilter = nil
 		return nil
 	})
-	fs.Func("c", "show only these `columns`: id, title or any frontmatter field (default id,title)", func(v string) error {
+	fs.BoolVar(&q.List, "l", false, "list the searches embedded in notes, instead of notes")
+	fs.Func("c", "show only these `columns`: id, title or any frontmatter field, and with -l also query (default id,title or id,title,query)", func(v string) error {
 		columns := ParseTags(v)
 		if len(columns) == 0 {
 			return errors.New("no columns given")
@@ -283,6 +293,9 @@ func QueryFlags(fs *flag.FlagSet) func() (Query, error) {
 	return func() (Query, error) {
 		if excluding && len(q.Exclude) == 0 {
 			return Query{}, errors.New("-X must be followed by the filters to exclude, such as -X -T tag")
+		}
+		if q.List && len(q.Include)+len(q.Exclude) > 0 {
+			return Query{}, errors.New("cannot combine -l with filters")
 		}
 		return q, nil
 	}
@@ -362,14 +375,17 @@ func quoteArg(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'"'"'`) + "'"
 }
 
-// IsEmpty reports whether q has no filters.
+// IsEmpty reports whether q has no filters and doesn't list searches.
 func (q Query) IsEmpty() bool {
-	return len(q.Include) == 0 && len(q.Exclude) == 0
+	return !q.List && len(q.Include) == 0 && len(q.Exclude) == 0
 }
 
 // String returns q in the syntax accepted by ParseQuery.
 func (q Query) String() string {
 	var terms []string
+	if q.List {
+		terms = append(terms, "-l")
+	}
 	for _, f := range q.Include {
 		terms = append(terms, f.String())
 	}
@@ -396,170 +412,138 @@ func (q Query) Match(note *Note) bool {
 	return !slices.ContainsFunc(q.Exclude, matches)
 }
 
-// SearchResult is a note matched by a search.
+// SearchResult is a note matched by a search or, when listing the embedded
+// searches, a search together with the note it is in.
 type SearchResult struct {
 	ID          string
 	Title       string
 	Filename    string
 	Tags        []string
 	Frontmatter *Frontmatter
+	// Query is only set when listing the embedded searches.
+	Query *Query
 }
 
-// SavedSearch is a search defined in the frontmatter of a note.
-type SavedSearch struct {
-	// Name is the slug of the note title. Names are not necessarily unique.
-	Name     string
-	NoteID   string
-	Filename string
-	Query    Query
-}
-
-// dirName returns the name of the symlink directory under notes/by/search/.
-func (s SavedSearch) dirName() string {
-	return strings.TrimSuffix(s.Filename, ".md")
-}
-
-// Search returns the notes matching q, newest ID first.
+// Search returns the notes matching q, or the searches embedded in notes if q
+// lists those. The newest ID comes first.
 func Search(baseDir string, q Query) ([]SearchResult, []ScanError, error) {
 	files, errs, err := readNoteFiles(filepath.Join(baseDir, "notes", "by", "id"))
 	if err != nil {
 		return nil, nil, fmt.Errorf("search: %w", err)
 	}
+	if q.List {
+		results, searchErrs := listSearches(files)
+		return results, append(errs, searchErrs...), nil
+	}
 	return searchFiles(files, q, ""), errs, nil
 }
 
-// RunSavedSearch runs the saved search with the given name or note ID. It fails
-// if several searches have that name.
-func RunSavedSearch(baseDir, name string) (*SavedSearch, []SearchResult, []ScanError, error) {
-	files, errs, err := readNoteFiles(filepath.Join(baseDir, "notes", "by", "id"))
-	if err != nil {
-		return nil, nil, nil, fmt.Errorf("saved search: %w", err)
-	}
-	searches, searchErrs := savedSearches(files)
-	errs = append(errs, searchErrs...)
-	searches = slices.DeleteFunc(searches, func(s SavedSearch) bool {
-		return s.Name != name && s.NoteID != linkTargetID(name)
-	})
-	switch len(searches) {
-	case 0:
-		return nil, nil, errs, fmt.Errorf("no valid saved search named %q", name)
-	case 1:
-		s := &searches[0]
-		return s, searchFiles(files, s.Query, s.Filename), errs, nil
-	}
-	var b strings.Builder
-	for _, s := range searches {
-		b.WriteString("\n  " + s.dirName())
-	}
-	return nil, nil, errs, fmt.Errorf("multiple saved searches named %q, use an ID instead:%s", name, b.String())
-}
-
-// SaveSearch creates a note that defines a saved search, including its current
-// results and symlinks. Later changes are picked up by a rebuild.
-func SaveSearch(baseDir, title string, q Query) (*Note, error) {
-	if slugify(title) == "" {
-		return nil, errors.New("save search: title must contain letters or digits")
-	}
-	if q.IsEmpty() {
-		return nil, errors.New("save search: empty query")
-	}
-
-	files, _, err := readNoteFiles(filepath.Join(baseDir, "notes", "by", "id"))
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return nil, fmt.Errorf("save search: %w", err)
-	}
-	opts := PrepareOptions{
-		Title:            title,
-		ExtraFrontmatter: []FrontmatterField{{Key: searchKey, Value: q.String()}},
-	}
-	block := MarkdownTable(searchFiles(files, q, ""), q.Columns)
-	body := strings.NewReader("\n" + searchBlockBegin + "\n" + block + searchBlockEnd + "\n")
-	note, _, err := CreateNote(baseDir, body, opts, false)
-	if err != nil {
-		return nil, fmt.Errorf("save search: %w", err)
-	}
-	if err := createSearchLinks(baseDir, files, SavedSearch{Filename: NoteFilename(note.ID, note.Slug), Query: q}); err != nil {
-		return nil, fmt.Errorf("save search: %w", err)
-	}
-	return note, nil
-}
-
-// UpdateSearchNotes regenerates the result blocks of all search notes and
-// returns the filenames of the notes that changed. With dryRun, nothing is
-// written. Notes without block markers are left alone.
-func UpdateSearchNotes(baseDir string, dryRun bool) ([]string, []ScanError, error) {
+// UpdateSearchNotes regenerates the results of all valid searches embedded in
+// notes and returns the filenames of the notes that changed. With dryRun,
+// nothing is written. ScanNotes reports the invalid searches.
+func UpdateSearchNotes(baseDir string, dryRun bool) ([]string, error) {
 	idDir := filepath.Join(baseDir, "notes", "by", "id")
 	files, _, err := readNoteFiles(idDir)
 	if err != nil {
-		return nil, nil, fmt.Errorf("update search notes: %w", err)
+		return nil, fmt.Errorf("update search notes: %w", err)
 	}
 
 	var updated []string
-	var errs []ScanError
-	searches, _ := savedSearches(files)
-	for _, s := range searches {
-		path := filepath.Join(idDir, s.Filename)
+	for i := range files {
+		nf := &files[i]
+		if queries, _ := embeddedQueries(&nf.Note); len(queries) == 0 {
+			continue
+		}
+		// The raw file is edited, rather than the parsed note, to leave
+		// everything outside the results byte for byte intact.
+		path := filepath.Join(idDir, nf.Filename)
 		data, err := os.ReadFile(path)
 		if err != nil {
-			return nil, nil, fmt.Errorf("update search notes: %w", err)
+			return nil, fmt.Errorf("update search notes: %w", err)
 		}
-
-		results := searchFiles(files, s.Query, s.Filename)
-		block := MarkdownTable(results, s.Query.Columns)
-
-		// The raw file is edited, rather than the parsed note, to leave
-		// everything outside the block byte for byte intact.
-		content, err := replaceSearchBlock(string(data), block)
+		content, err := replaceSearchResults(string(data), func(q Query) string {
+			var results []SearchResult
+			if q.List {
+				results, _ = listSearches(files)
+			} else {
+				results = searchFiles(files, q, nf.Filename)
+			}
+			return MarkdownTable(results, q.VisibleColumns())
+		})
 		if err != nil {
-			errs = append(errs, ScanError{Filename: s.Filename, Message: err.Error()})
-			continue
+			return nil, fmt.Errorf("update search notes: %s: %w", nf.Filename, err)
 		}
 		if content == string(data) {
 			continue
 		}
 		if !dryRun {
 			if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
-				return nil, nil, fmt.Errorf("update search notes: %w", err)
+				return nil, fmt.Errorf("update search notes: %w", err)
 			}
 		}
-		updated = append(updated, s.Filename)
+		updated = append(updated, nf.Filename)
 	}
-	return updated, errs, nil
+	slices.SortFunc(updated, func(a, b string) int {
+		return cmp.Or(compareIDs(a, b), strings.Compare(a, b))
+	})
+	return updated, nil
 }
 
-// rebuildSearchLinks recreates notes/by/search/ from the saved searches in files.
-func rebuildSearchLinks(baseDir string, files []noteFile) error {
-	if err := os.RemoveAll(filepath.Join(baseDir, "notes", "by", "search")); err != nil {
-		return fmt.Errorf("rebuild search links: %w", err)
-	}
-
-	searches, _ := savedSearches(files)
-	for _, s := range searches {
-		if err := createSearchLinks(baseDir, files, s); err != nil {
-			return fmt.Errorf("rebuild search links: %w", err)
+// listSearches returns the valid searches embedded in files, newest note first
+// and then in the order of the note. Invalid searches are reported.
+func listSearches(files []noteFile) ([]SearchResult, []ScanError) {
+	var results []SearchResult
+	var errs []ScanError
+	for i := range files {
+		queries, queryErrs := embeddedQueries(&files[i].Note)
+		for _, err := range queryErrs {
+			errs = append(errs, ScanError{Filename: files[i].Filename, Message: err.Error()})
+		}
+		for _, q := range queries {
+			r := newSearchResult(&files[i])
+			r.Query = &q
+			results = append(results, r)
 		}
 	}
-	return nil
+	sortResults(results)
+	return results, errs
 }
 
-// createSearchLinks recreates the symlink directory of a single saved search.
-func createSearchLinks(baseDir string, files []noteFile, s SavedSearch) error {
-	dir := filepath.Join("notes", "by", "search", s.dirName())
-	if err := os.RemoveAll(filepath.Join(baseDir, dir)); err != nil {
-		return err
+// embeddedQueries returns the searches in the body of note, and an error for
+// each invalid one.
+func embeddedQueries(note *Note) ([]Query, []error) {
+	blocks, err := findSearchBlocks(note.Body)
+	if err != nil {
+		return nil, []error{err}
 	}
-	// Created explicitly so that searches without results exist too.
-	if err := os.MkdirAll(filepath.Join(baseDir, dir), 0o755); err != nil {
-		return err
+	var queries []Query
+	var errs []error
+	for _, block := range blocks {
+		q, err := parseBlockQuery(block.query)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		queries = append(queries, q)
 	}
-	var plan Plan
-	for _, r := range searchFiles(files, s.Query, s.Filename) {
-		plan.Links = append(plan.Links, Link{
-			Path:   filepath.Join(dir, r.Filename),
-			Target: filepath.Join("..", "..", "id", r.Filename),
-		})
+	return queries, errs
+}
+
+func newSearchResult(nf *noteFile) SearchResult {
+	return SearchResult{
+		ID:          nf.ID,
+		Title:       nf.Title,
+		Filename:    nf.Filename,
+		Tags:        nf.Tags,
+		Frontmatter: nf.Frontmatter,
 	}
-	return plan.CreateLinks(baseDir)
+}
+
+// sortResults orders results by newest ID first.
+func sortResults(results []SearchResult) {
+	slices.SortStableFunc(results, func(a, b SearchResult) int {
+		return cmp.Or(compareIDs(b.ID, a.ID), strings.Compare(a.Filename, b.Filename))
+	})
 }
 
 // searchFiles returns the files matching q, newest ID first, leaving out the
@@ -571,59 +555,10 @@ func searchFiles(files []noteFile, q Query, exclude string) []SearchResult {
 		if nf.Filename == exclude || !q.Match(&nf.Note) {
 			continue
 		}
-		results = append(results, SearchResult{
-			ID:          nf.ID,
-			Title:       nf.Title,
-			Filename:    nf.Filename,
-			Tags:        nf.Tags,
-			Frontmatter: nf.Frontmatter,
-		})
+		results = append(results, newSearchResult(nf))
 	}
-	slices.SortFunc(results, func(a, b SearchResult) int {
-		return cmp.Or(compareIDs(b.ID, a.ID), strings.Compare(a.Filename, b.Filename))
-	})
+	sortResults(results)
 	return results
-}
-
-// savedSearches returns the valid saved searches in files, oldest ID first.
-// Invalid searches are reported.
-func savedSearches(files []noteFile) ([]SavedSearch, []ScanError) {
-	var searches []SavedSearch
-	var errs []ScanError
-	for i := range files {
-		nf := &files[i]
-		if _, ok := nf.Frontmatter.Get(searchKey); !ok {
-			continue
-		}
-		s, err := parseSavedSearch(&nf.Note)
-		if err != nil {
-			errs = append(errs, ScanError{Filename: nf.Filename, Message: err.Error()})
-			continue
-		}
-		s.Name = nf.Slug
-		s.Filename = nf.Filename
-		searches = append(searches, s)
-	}
-	slices.SortFunc(searches, func(a, b SavedSearch) int {
-		return cmp.Or(compareIDs(a.NoteID, b.NoteID), strings.Compare(a.Filename, b.Filename))
-	})
-	return searches, errs
-}
-
-// parseSavedSearch reads the search settings from the frontmatter of note.
-func parseSavedSearch(note *Note) (SavedSearch, error) {
-	raw, _ := note.Frontmatter.Get(searchKey)
-	q, err := ParseQuery(raw)
-	if err != nil {
-		return SavedSearch{}, err
-	}
-	if q.IsEmpty() {
-		return SavedSearch{}, fmt.Errorf("empty %q query", searchKey)
-	}
-	return SavedSearch{
-		NoteID: note.ID,
-		Query:  q,
-	}, nil
 }
 
 // compareIDs orders note IDs by date and then numerically by sequence number.
@@ -645,6 +580,9 @@ func compareIDs(a, b string) int {
 
 // Column returns the value of a query column on a single line without tabs.
 func (r SearchResult) Column(name string) string {
+	if name == "query" && r.Query != nil {
+		return oneLine(r.Query.String())
+	}
 	switch name {
 	case "id":
 		return r.ID
@@ -659,11 +597,9 @@ func oneLine(s string) string {
 	return strings.Join(strings.Fields(s), " ")
 }
 
-// MarkdownTable renders results as a markdown table, with IDs as wiki-links.
+// MarkdownTable renders results as a markdown table, with IDs as wiki-links and
+// queries as code.
 func MarkdownTable(results []SearchResult, columns []string) string {
-	if len(columns) == 0 {
-		columns = DefaultColumns
-	}
 	var b strings.Builder
 	row := func(cell func(column string) string) {
 		b.WriteString("|")
@@ -680,37 +616,23 @@ func MarkdownTable(results []SearchResult, columns []string) string {
 			if column == "id" {
 				return "[[" + r.ID + "]]"
 			}
+			if column == "query" && r.Query != nil {
+				return inlineCode(r.Column(column))
+			}
 			return r.Column(column)
 		})
 	}
 	return b.String()
 }
 
-// replaceSearchBlock replaces the text between the block markers in content.
-// Content without markers is returned unchanged.
-func replaceSearchBlock(content, block string) (string, error) {
-	begin, end := -1, -1 // offsets of the text between the markers
-	offset := 0
-	for line := range strings.Lines(content) {
-		switch strings.TrimSpace(line) {
-		case searchBlockBegin:
-			if begin >= 0 {
-				return "", fmt.Errorf("multiple %s markers", searchBlockBegin)
-			}
-			begin = offset + len(line)
-		case searchBlockEnd:
-			if begin < 0 || end >= 0 {
-				return "", fmt.Errorf("unexpected %s marker", searchBlockEnd)
-			}
-			end = offset
-		}
-		offset += len(line)
+// inlineCode formats s as markdown code.
+func inlineCode(s string) string {
+	if !strings.Contains(s, "`") {
+		return "`" + s + "`"
 	}
-	if begin < 0 {
-		return content, nil
+	fence := "``"
+	for strings.Contains(s, fence) {
+		fence += "`"
 	}
-	if end < 0 {
-		return "", fmt.Errorf("missing %s marker", searchBlockEnd)
-	}
-	return content[:begin] + block + content[end:], nil
+	return fence + " " + s + " " + fence
 }

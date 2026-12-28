@@ -139,7 +139,7 @@ func ScanNotes(baseDir string) (*RebuildReport, error) {
 	}
 
 	scanErrors = append(scanErrors, readErrs...)
-	_, searchErrs := savedSearches(files)
+	_, searchErrs := listSearches(files)
 	scanErrors = append(scanErrors, searchErrs...)
 
 	sort.Slice(infos, func(i, j int) bool {
@@ -212,5 +212,5 @@ func RebuildSymlinks(baseDir string) error {
 		}
 	}
 
-	return rebuildSearchLinks(baseDir, files)
+	return nil
 }
