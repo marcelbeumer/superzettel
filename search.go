@@ -224,21 +224,23 @@ type Query struct {
 	Exclude []Filter
 	// Columns are the fields to show: "id", "title", any frontmatter key, or
 	// "tags/" and a tag to show only the parts of tags below that tag.
-	// With List also "query". See VisibleColumns for the defaults.
+	// With List also "query". Each can be followed by "=" and a default to use
+	// for empty values, such as "tags/todo/priority=p4". See VisibleColumns for the defaults.
 	Columns []string
 	// Sort orders the results. Results that are equal by it, or all if it is
 	// empty, have the newest ID first.
 	Sort []SortKey
 }
 
-// SortKey is a column to sort by, which doesn't have to be shown.
+// SortKey is a column to sort by, which doesn't have to be shown. If it has no
+// default for empty values, that of the same column in Query.Columns applies.
 type SortKey struct {
 	Column string
 	Desc   bool
 }
 
 // parseSortKey parses a column optionally followed by a direction, such as
-// "title" or "tags/todo/priority:desc".
+// "title", "date:desc" or "tags/todo/priority=p4:desc".
 func parseSortKey(s string) (SortKey, error) {
 	column, desc := strings.CutSuffix(s, ":desc")
 	if !desc {
@@ -262,6 +264,23 @@ func (k SortKey) String() string {
 		return k.Column + ":desc"
 	}
 	return k.Column
+}
+
+// sortKeys returns q.Sort, completed with the defaults of the shown columns.
+func (q Query) sortKeys() []SortKey {
+	keys := slices.Clone(q.Sort)
+	for i, k := range keys {
+		if strings.Contains(k.Column, "=") {
+			continue
+		}
+		for _, c := range q.Columns {
+			if name, _ := cutDefault(c); name == k.Column {
+				keys[i].Column = c
+				break
+			}
+		}
+	}
+	return keys
 }
 
 // VisibleColumns returns the columns to show, which are the default ones if q
@@ -318,7 +337,7 @@ func QueryFlags(fs *flag.FlagSet) func() (Query, error) {
 		return nil
 	})
 	fs.BoolVar(&q.List, "l", false, "list the searches embedded in notes, instead of notes")
-	fs.Func("c", "show only these `columns`: id, title, any frontmatter field, tags/todo/topic for the part of tags below todo/topic, and with -l also query (default id,title or id,title,query)", func(v string) error {
+	fs.Func("c", "show only these `columns`: id, title, any frontmatter field, tags/todo/topic for the part of tags below todo/topic, and with -l also query; add =value to show that for empty cells (default id,title or id,title,query)", func(v string) error {
 		columns := ParseTags(v)
 		if len(columns) == 0 {
 			return errors.New("no columns given")
@@ -332,7 +351,7 @@ func QueryFlags(fs *flag.FlagSet) func() (Query, error) {
 		fieldFilter = nil
 		return nil
 	})
-	fs.Func("s", "sort by these `columns`, which can be any that -c accepts, each optionally followed by :asc or :desc (date:desc,title)", func(v string) error {
+	fs.Func("s", "sort by these `columns`, which can be any that -c accepts, each optionally followed by =value for what empty cells sort as, and then :asc or :desc (date:desc,tags/todo/priority=p4)", func(v string) error {
 		columns := ParseTags(v)
 		if len(columns) == 0 {
 			return errors.New("no columns given")
@@ -510,8 +529,9 @@ func runQuery(files []noteFile, q Query, exclude string) ([]SearchResult, []Scan
 	} else {
 		results = searchFiles(files, q, exclude)
 	}
+	keys := q.sortKeys()
 	slices.SortStableFunc(results, func(a, b SearchResult) int {
-		for _, k := range q.Sort {
+		for _, k := range keys {
 			c := compareNatural(a.Column(k.Column), b.Column(k.Column))
 			if k.Desc {
 				c = -c
@@ -699,8 +719,22 @@ func tagColumn(column string) (tag string, ok bool) {
 	return strings.Trim(tag, "/"), ok
 }
 
+// cutDefault splits a column such as "tags/todo/priority=p4" into its name and
+// the default for empty values.
+func cutDefault(column string) (name, value string) {
+	name, value, _ = strings.Cut(column, "=")
+	return name, value
+}
+
 func validateColumn(column string) error {
-	if tag, ok := tagColumn(column); ok && tag == "" {
+	name, value := cutDefault(column)
+	if name == "" {
+		return fmt.Errorf("missing name in column %q", column)
+	}
+	if value == "" && name != column {
+		return fmt.Errorf("missing default after = in column %q", column)
+	}
+	if tag, ok := tagColumn(name); ok && tag == "" {
 		return fmt.Errorf("missing tag in column %q, want for example tags/todo/topic", column)
 	}
 	// The former notation, which would silently give empty values.
@@ -713,14 +747,21 @@ func validateColumn(column string) error {
 // ColumnHeader returns the text to show above a query column. For columns such
 // as "tags/todo/topic" that is the last part of the tag.
 func ColumnHeader(column string) string {
-	if tag, ok := tagColumn(column); ok {
+	name, _ := cutDefault(column)
+	if tag, ok := tagColumn(name); ok {
 		return tag[strings.LastIndex(tag, "/")+1:]
 	}
-	return column
+	return name
 }
 
-// Column returns the value of a query column on a single line without tabs.
-func (r SearchResult) Column(name string) string {
+// Column returns the value of a query column, or else its default, on a single
+// line without tabs.
+func (r SearchResult) Column(column string) string {
+	name, value := cutDefault(column)
+	return cmp.Or(r.value(name), value)
+}
+
+func (r SearchResult) value(name string) string {
 	if name == "query" && r.Query != nil {
 		return oneLine(r.Query.String())
 	}
@@ -763,10 +804,11 @@ func MarkdownTable(results []SearchResult, columns []string) string {
 	b.WriteString(strings.Repeat("|---", len(columns)) + "|\n")
 	for _, r := range results {
 		row(func(column string) string {
-			if column == "id" {
+			name, _ := cutDefault(column)
+			if name == "id" {
 				return "[[" + r.ID + "]]"
 			}
-			if column == "query" && r.Query != nil {
+			if name == "query" && r.Query != nil {
 				return inlineCode(r.Column(column))
 			}
 			return r.Column(column)

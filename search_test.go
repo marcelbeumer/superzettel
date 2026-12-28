@@ -75,6 +75,15 @@ func TestParseQuery(t *testing.T) {
 			Include: []Filter{{Field: FieldTag, Values: []string{"a"}}},
 			Sort:    []SortKey{{Column: "tags/todo/priority"}, {Column: "date", Desc: true}, {Column: "title"}, {Column: "tags", Desc: true}},
 		}},
+		{in: "-c id=x,tags/a=p4 -s tags/a=p5:desc,title=z", want: Query{
+			Columns: []string{"id=x", "tags/a=p4"},
+			Sort:    []SortKey{{Column: "tags/a=p5", Desc: true}, {Column: "title=z"}},
+		}},
+		{in: "-c =x", wantErr: true},
+		{in: "-c title=", wantErr: true},
+		{in: "-c tags/=x", wantErr: true},
+		{in: "-s title=:desc", wantErr: true},
+		{in: "-s title=x:dsc", wantErr: true},
 		{in: "-s ,", wantErr: true},
 		{in: "-s :desc", wantErr: true},
 		{in: "-s date:dsc", wantErr: true},
@@ -442,6 +451,10 @@ func TestSearchSort(t *testing.T) {
 		{"-T x -s tags/prio:desc", "b a C d"},
 		{"-T x -s tags/prio,title:desc", "d C a b"},
 		{"-T x -s id:asc", "b C a d"},
+		{"-T x -s tags/prio=p3", "a C d b"},
+		{"-T x -s tags/prio=p3:desc", "b d a C"},
+		{"-T x -c tags/prio=p3 -s tags/prio", "a C d b"},          // default of the shown column
+		{"-T x -c tags/prio=p1 -s tags/prio=p99:desc", "d b a C"}, // own default wins
 	}
 	for _, tt := range tests {
 		q, err := ParseQuery(tt.query)
@@ -474,13 +487,19 @@ func TestSearchSort(t *testing.T) {
 }
 
 func TestTagColumns(t *testing.T) {
-	r := SearchResult{Tags: []string{"todo/item", "todo/topic", "todo/topic/study", "todo/topics/x", "todo/topic/home/garden"}}
+	fm := NewFrontmatter()
+	fm.Set("empty", "")
+	r := SearchResult{Frontmatter: fm, Tags: []string{"todo/item", "todo/topic", "todo/topic/study", "todo/topics/x", "todo/topic/home/garden"}}
 	tests := []struct{ column, header, want string }{
 		{"tags/todo/topic", "topic", "study, home/garden"},
 		{"tags/todo/topic/", "topic", "study, home/garden"},
 		{"tags/todo/topic/home", "home", "garden"},
 		{"tags/todo", "todo", "item, topic, topic/study, topics/x, topic/home/garden"},
 		{"tags/todo/status", "status", ""},
+		{"tags/todo/status=new", "status", "new"},
+		{"tags/todo/topic/home=x", "home", "garden"},
+		{"due=a=b", "due", "a=b"},
+		{"empty=-", "empty", "-"},
 	}
 	for _, tt := range tests {
 		if got := r.Column(tt.column); got != tt.want {

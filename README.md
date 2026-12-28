@@ -181,6 +181,14 @@ For a note tagged `todo/topic/study`, the column `tags/todo/topic` is titled `to
 and shows `study`. Several matching tags are separated by commas, and the column is
 empty if there are none.
 
+Add `=` and a value to any column to show that instead of an empty cell:
+
+```
+superzettel search -T todo/item -c id,title,tags/todo/priority=p4
+```
+
+The value can't contain spaces or commas. It doesn't affect filters or `-json`.
+
 `-s` sorts by one or more columns, each optionally followed by `:asc` (the default)
 or `:desc`:
 
@@ -192,6 +200,14 @@ It accepts the same columns as `-c`, also ones that aren't shown. Later columns
 decide between results that are equal by the earlier ones, and after that the newest
 comes first. Case is ignored, numbers are compared by value (`p2` comes before
 `p10`), and empty values come first, or last with `:desc`.
+
+To sort empty values as something else, give the column a default in `-c`, or in
+`-s` before the direction. The one in `-s` wins:
+
+```
+superzettel search -T todo/item -c title,tags/todo/priority=p4 -s tags/todo/priority
+superzettel search -T todo/item -s tags/todo/priority=p4:desc
+```
 
 ### Searches in notes
 
