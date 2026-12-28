@@ -222,7 +222,8 @@ type Query struct {
 	List    bool
 	Include []Filter
 	Exclude []Filter
-	// Columns are the fields to show: "id", "title" or any frontmatter key.
+	// Columns are the fields to show: "id", "title", any frontmatter key, or
+	// "tags:" and a tag to show only the parts of tags below that tag.
 	// With List also "query". See VisibleColumns for the defaults.
 	Columns []string
 }
@@ -281,10 +282,15 @@ func QueryFlags(fs *flag.FlagSet) func() (Query, error) {
 		return nil
 	})
 	fs.BoolVar(&q.List, "l", false, "list the searches embedded in notes, instead of notes")
-	fs.Func("c", "show only these `columns`: id, title or any frontmatter field, and with -l also query (default id,title or id,title,query)", func(v string) error {
+	fs.Func("c", "show only these `columns`: id, title, any frontmatter field, tags:todo/topic for the part of tags below todo/topic, and with -l also query (default id,title or id,title,query)", func(v string) error {
 		columns := ParseTags(v)
 		if len(columns) == 0 {
 			return errors.New("no columns given")
+		}
+		for _, c := range columns {
+			if tag, ok := tagColumn(c); ok && tag == "" {
+				return fmt.Errorf("missing tag in column %q, want for example tags:todo/topic", c)
+			}
 		}
 		q.Columns = append(q.Columns, columns...)
 		fieldFilter = nil
@@ -578,6 +584,21 @@ func compareIDs(a, b string) int {
 	return cmp.Or(strings.Compare(ma[1], mb[1]), cmp.Compare(na, nb))
 }
 
+// tagColumn returns the tag of a column such as "tags:todo/topic".
+func tagColumn(column string) (tag string, ok bool) {
+	tag, ok = strings.CutPrefix(column, "tags:")
+	return strings.Trim(tag, "/"), ok
+}
+
+// ColumnHeader returns the text to show above a query column. For columns such
+// as "tags:todo/topic" that is the last part of the tag.
+func ColumnHeader(column string) string {
+	if tag, ok := tagColumn(column); ok {
+		return tag[strings.LastIndex(tag, "/")+1:]
+	}
+	return column
+}
+
 // Column returns the value of a query column on a single line without tabs.
 func (r SearchResult) Column(name string) string {
 	if name == "query" && r.Query != nil {
@@ -588,6 +609,15 @@ func (r SearchResult) Column(name string) string {
 		return r.ID
 	case "title":
 		return oneLine(r.Title)
+	}
+	if tag, ok := tagColumn(name); ok {
+		var below []string
+		for _, t := range r.Tags {
+			if rest, ok := strings.CutPrefix(t, tag+"/"); ok {
+				below = append(below, rest)
+			}
+		}
+		return FormatTags(below)
 	}
 	v, _ := r.Frontmatter.Get(name)
 	return oneLine(v)
@@ -609,7 +639,7 @@ func MarkdownTable(results []SearchResult, columns []string) string {
 		b.WriteString("\n")
 	}
 
-	row(func(column string) string { return column })
+	row(ColumnHeader)
 	b.WriteString(strings.Repeat("|---", len(columns)) + "|\n")
 	for _, r := range results {
 		row(func(column string) string {

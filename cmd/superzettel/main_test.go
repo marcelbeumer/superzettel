@@ -148,6 +148,10 @@ func TestRunSearch(t *testing.T) {
 		}
 	}
 
+	if got, want := run("-T", "todo/doing", "-c", "id,tags:todo"), "ID           TODO\n20260101-10  doing\n"; got != want {
+		t.Errorf("tag column = %q, want %q", got, want)
+	}
+
 	// Embedded searches can be listed. A note with several is one file.
 	const wantQuery = "-T todo/new,todo/doing -X -T hidden"
 	embedded := "---\ntitle: Board\n---\n<!-- search:begin " + wantQuery + " -->\n<!-- search:end -->\n<!-- search:begin -l -->\n<!-- search:end -->\n"

@@ -69,6 +69,9 @@ func TestParseQuery(t *testing.T) {
 			Columns: []string{"id", "tags", "x", "y"},
 		}},
 		{in: "-c ,", wantErr: true},
+		{in: "-c id,tags:todo/topic", want: Query{Columns: []string{"id", "tags:todo/topic"}}},
+		{in: "-c tags:", wantErr: true},
+		{in: "-c tags:/", wantErr: true},
 		{in: "-l -c id,query", want: Query{List: true, Columns: []string{"id", "query"}}},
 		{in: "-l -T a", wantErr: true},
 		{in: "-X -T a -l", wantErr: true},
@@ -375,6 +378,29 @@ func TestSearchBlockLinksAreIgnored(t *testing.T) {
 	}
 	if diff := cmp.Diff([]string{"a", "c"}, note.InternalLinks); diff != "" {
 		t.Errorf("InternalLinks mismatch (-want +got):\n%s", diff)
+	}
+}
+
+func TestTagColumns(t *testing.T) {
+	r := SearchResult{Tags: []string{"todo/item", "todo/topic", "todo/topic/study", "todo/topics/x", "todo/topic/home/garden"}}
+	tests := []struct{ column, header, want string }{
+		{"tags:todo/topic", "topic", "study, home/garden"},
+		{"tags:todo/topic/", "topic", "study, home/garden"},
+		{"tags:todo/topic/home", "home", "garden"},
+		{"tags:todo", "todo", "item, topic, topic/study, topics/x, topic/home/garden"},
+		{"tags:todo/status", "status", ""},
+	}
+	for _, tt := range tests {
+		if got := r.Column(tt.column); got != tt.want {
+			t.Errorf("Column(%q) = %q, want %q", tt.column, got, tt.want)
+		}
+		if got := ColumnHeader(tt.column); got != tt.header {
+			t.Errorf("ColumnHeader(%q) = %q, want %q", tt.column, got, tt.header)
+		}
+	}
+	want := "| topic |\n|---|\n| study, home/garden |\n"
+	if got := MarkdownTable([]SearchResult{r}, []string{"tags:todo/topic"}); got != want {
+		t.Errorf("MarkdownTable() = %q, want %q", got, want)
 	}
 }
 

@@ -432,7 +432,11 @@ func notePath(r superzettel.SearchResult) string {
 
 func writeTable(w io.Writer, results []superzettel.SearchResult, columns []string) error {
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(tw, strings.ToUpper(strings.Join(columns, "\t")))
+	headers := make([]string, len(columns))
+	for i, c := range columns {
+		headers[i] = strings.ToUpper(superzettel.ColumnHeader(c))
+	}
+	fmt.Fprintln(tw, strings.Join(headers, "\t"))
 	if err := writeTSV(tw, results, columns); err != nil {
 		return err
 	}
