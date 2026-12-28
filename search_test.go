@@ -37,6 +37,12 @@ func TestParseQuery(t *testing.T) {
 		{in: `-t "open`, wantErr: true},
 		{in: "-T a -json", wantErr: true},
 		{in: "todo/item", wantErr: true},
+		{in: "-d 2026-03..,..2025", want: Query{Include: []Filter{{FieldDate, []string{"2026-03..", "..2025"}}}}},
+		{in: "-d ..", wantErr: true},
+		{in: "-d 2026-3", wantErr: true},
+		{in: "-d 2026-02-30", wantErr: true},
+		{in: "-d 2026-05..2026-03", wantErr: true},
+		{in: "-d 2026-03..2026-04..2026-05", wantErr: true},
 	}
 	for _, tt := range tests {
 		got, err := ParseQuery(tt.in)
@@ -87,6 +93,8 @@ func TestQueryMatch(t *testing.T) {
 		{"-T todo", []string{"todos"}, false},
 		{"-T todo/item", []string{"todo"}, false},
 		{"-X -T todo", nil, true},
+		{"-d ..2030", nil, false}, // no date
+		{"-X -d ..2030", nil, true},
 		{"", nil, true},
 	}
 	for _, tt := range tests {
@@ -102,7 +110,7 @@ func TestQueryMatch(t *testing.T) {
 
 func TestQueryMatchFields(t *testing.T) {
 	note, err := ReadNote("20260328-10", strings.NewReader(
-		"---\ntitle: \"Loop Engineering: the principles\"\ntags: a\n---\n"+
+		"---\ntitle: \"Loop Engineering: the principles\"\ntags: a\ndate: 2026-03-28 23:59:59\n---\n"+
 			"[[20260101-1-old-title]] [[20260101-20]] [[20260328-10]] [[20260102-1-docs/a.pdf]]"))
 	if err != nil {
 		t.Fatal(err)
@@ -126,6 +134,21 @@ func TestQueryMatchFields(t *testing.T) {
 		{"-L 20260101-2", false},
 		{"-L 20260328-10", false},
 		{"-L 20260102-1-docs/a.pdf", true},
+		{"-d 2026", true},
+		{"-d 2026-03", true},
+		{"-d 2026-03-28", true},
+		{"-d 2026-03-27", false},
+		{"-d 2025,2026-03", true},
+		{"-d 2026-03..2026-05", true},
+		{"-d 2026-01..2026-03", true},
+		{"-d 2026-03-28..2026-03-28", true},
+		{"-d 2026-03-29..2026", false},
+		{"-d 2026-03..", true},
+		{"-d 2026-04..", false},
+		{"-d ..2026-03", true},
+		{"-d ..2026-02", false},
+		{"-d 2026 -X -d 2026-04..2026-05 -d 2026-08", true},
+		{"-d 2026 -X -d 2026-04..2026-05 -d 2026-03", false},
 		{"-T a -t loop -L 20260101-1", true},
 		{"-T a -X -t loop", false},
 		{"-T a -X -t nope -L 20260101-9", true},

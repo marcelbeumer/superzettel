@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 	"unicode"
 )
 
@@ -33,6 +34,7 @@ const (
 	FieldTitle = "title"
 	FieldID    = "id"
 	FieldLink  = "link"
+	FieldDate  = "date"
 )
 
 // Filter matches notes of which a field matches at least one of the values.
@@ -48,6 +50,8 @@ type Filter struct {
 //   - title: text in the title, ignoring case and punctuation
 //   - id: a full note ID, or the start of one such as "202603"
 //   - link: the ID of a note that is linked to
+//   - date: a year, month or day such as "2026-03", or a range of those such as
+//     "2026-03..2026-05", "2026-03.." or "..2026-05"; both ends are included
 func NewFilter(field, values string) (Filter, error) {
 	f := Filter{Field: field}
 	for _, raw := range strings.Split(values, ",") {
@@ -59,6 +63,10 @@ func NewFilter(field, values string) (Filter, error) {
 			v = oneLine(v)
 		case FieldID, FieldLink:
 			v = linkTargetID(v)
+		case FieldDate:
+			if err := validateDateRange(v); err != nil {
+				return Filter{}, err
+			}
 		default:
 			return Filter{}, fmt.Errorf("unknown search field %q", field)
 		}
@@ -77,12 +85,59 @@ func NewFilter(field, values string) (Filter, error) {
 	return f, nil
 }
 
+// cutDateRange splits a date range into its ends, which are empty when open. A
+// single date is a range from and to itself.
+func cutDateRange(s string) (from, to string) {
+	from, to, isRange := strings.Cut(s, "..")
+	if !isRange {
+		return s, s
+	}
+	return from, to
+}
+
+func validateDateRange(s string) error {
+	from, to := cutDateRange(s)
+	if from == "" && to == "" {
+		return fmt.Errorf("empty date in %q", s)
+	}
+	for _, date := range []string{from, to} {
+		if date != "" && !isPartialDate(date) {
+			return fmt.Errorf("invalid date %q, want yyyy, yyyy-mm or yyyy-mm-dd", date)
+		}
+	}
+	// Compare at the precision both ends have: 2026-03-28..2026 is valid.
+	if n := min(len(from), len(to)); from[:n] > to[:n] {
+		return fmt.Errorf("invalid date range %q: ends before it starts", s)
+	}
+	return nil
+}
+
+func isPartialDate(s string) bool {
+	return slices.ContainsFunc([]string{"2006", "2006-01", time.DateOnly}, func(layout string) bool {
+		_, err := time.Parse(layout, s)
+		return err == nil
+	})
+}
+
+// matchDateRange reports whether date is within the valid date range s.
+func matchDateRange(date time.Time, s string) bool {
+	if date.IsZero() {
+		return false
+	}
+	day := date.Format(time.DateOnly)
+	from, to := cutDateRange(s)
+	// Dates order as strings. Cutting day to the length of to makes a partial
+	// end date include the whole month or year.
+	return day >= from && (to == "" || day[:len(to)] <= to)
+}
+
 // filterFlags are the command line flags for each field.
 var filterFlags = []struct{ name, field, usage string }{
 	{"T", FieldTag, "filter by `tag`, including the tags below it"},
 	{"t", FieldTitle, "filter by `text` in the title"},
 	{"i", FieldID, "filter by `id`, or the start of one (202603)"},
 	{"L", FieldLink, "filter by notes that link to `id`"},
+	{"d", FieldDate, "filter by `date` (2026, 2026-03, 2026-03-28) or range (2026-03..2026-05, 2026-03.., ..2026-05)"},
 }
 
 // String returns f as a command line flag with its value.
@@ -114,6 +169,8 @@ func (f Filter) Match(note *Note) bool {
 			return note.ID != v && slices.ContainsFunc(note.InternalLinks, func(target string) bool {
 				return linkTargetID(target) == v
 			})
+		case FieldDate:
+			return matchDateRange(note.Date, v)
 		}
 		return false
 	})
