@@ -169,13 +169,12 @@ gonotes search -c id,title,href -tsv | fzf
 
 ### Saved searches
 
-`-s` saves a search as a note, which can then be run by name (flags go before
-the name):
+`-s` saves a search as a note, which can then be run by name:
 
 ```
 gonotes search -s "Todo board" -T todo/item -T todo/status/doing,todo/status/new -c id,title,tags
 gonotes search todo-board
-gonotes search -json todo-board
+gonotes search todo-board -json
 gonotes search 20260328-2                 # by ID
 ```
 

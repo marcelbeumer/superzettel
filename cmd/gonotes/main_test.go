@@ -168,6 +168,17 @@ func TestRunSearch(t *testing.T) {
 		t.Errorf("saved search with -c = %q, want %q", got, want)
 	}
 
+	// Flags work before, after and around the name.
+	for _, args := range [][]string{
+		{"-tsv", "-c", "title", "my-search"},
+		{"my-search", "-tsv", "-c", "title"},
+		{"-c", "title", "my-search", "-tsv"},
+	} {
+		if got, want := run(args...), "Longer title\nOne\n"; got != want {
+			t.Errorf("runSearch(%v) = %q, want %q", args, got, want)
+		}
+	}
+
 	// Every filter survives saving. The link comes from outside the results.
 	linker := "---\ntitle: Linker\n---\n[[20260101-1]]\n"
 	if err := os.WriteFile(filepath.Join(idDir, "20260101-3-linker.md"), []byte(linker), 0o644); err != nil {
@@ -191,7 +202,8 @@ func TestRunSearchValidations(t *testing.T) {
 		{[]string{"-s", "Title", "-T", "a", "-tsv"}, "cannot combine -s"},
 		{[]string{"-s", "Title", "-T", "a", "-files"}, "cannot combine -s"},
 		{[]string{"-T", "a", "name"}, "cannot combine"},
-		{[]string{"name", "-json"}, "flags must come before"},
+		{[]string{"one", "-json", "two"}, "expected one saved search name, got: one two"},
+		{[]string{"name", "-T", "a"}, "cannot combine"},
 		{[]string{"-s", "Title"}, "empty query"},
 		{[]string{"-s", "", "-T", "a"}, "title must contain"},
 		{[]string{"-T", ""}, "empty tag"},

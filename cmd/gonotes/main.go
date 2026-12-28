@@ -345,8 +345,7 @@ func runSearch(args []string, w io.Writer) error {
 	fs.Usage = func() {
 		fmt.Fprint(os.Stderr, `Usage: gonotes search [flags] [name]
 
-Search notes, or run the saved search with the given name or ID. Flags must
-come before the name.
+Search notes, or run the saved search with the given name or ID.
 
 The filters -T, -t, -d, -i, -L and -Fk can be repeated and combined. All must
 match. Filters after -X exclude notes instead: a note matching any of them is
@@ -362,7 +361,8 @@ Flags:
 		fs.PrintDefaults()
 	}
 
-	if err := fs.Parse(args); err != nil {
+	names, err := parseInterspersed(fs, args)
+	if err != nil {
 		return err
 	}
 
@@ -385,10 +385,10 @@ Flags:
 	}
 
 	switch {
-	case fs.NArg() > 1:
-		return fmt.Errorf("unexpected arguments: %s (flags must come before the name)", strings.Join(fs.Args()[1:], " "))
-	case fs.NArg() == 1 && (saving || !query.IsEmpty()):
-		return fmt.Errorf("cannot combine the saved search name %q with -s or filters", fs.Arg(0))
+	case len(names) > 1:
+		return fmt.Errorf("expected one saved search name, got: %s", strings.Join(names, " "))
+	case len(names) == 1 && (saving || !query.IsEmpty()):
+		return fmt.Errorf("cannot combine the saved search name %q with -s or filters", names[0])
 	case formats > 1:
 		return fmt.Errorf("use only one of -md, -json, -tsv and -files")
 	case saving && formats > 0:
@@ -413,9 +413,9 @@ Flags:
 	columns := query.Columns
 	var results []gonotes.SearchResult
 	var errs []gonotes.ScanError
-	if name := fs.Arg(0); name != "" {
+	if len(names) == 1 {
 		var saved *gonotes.SavedSearch
-		saved, results, errs, err = gonotes.RunSavedSearch(baseDir, name)
+		saved, results, errs, err = gonotes.RunSavedSearch(baseDir, names[0])
 		if saved != nil && len(columns) == 0 {
 			columns = saved.Query.Columns
 		}
@@ -454,6 +454,22 @@ Flags:
 // notePath returns the path of a result relative to the working directory.
 func notePath(r gonotes.SearchResult) string {
 	return filepath.Join("notes", "by", "id", r.Filename)
+}
+
+// parseInterspersed parses args with fs and returns the arguments that aren't
+// flags. Unlike fs.Parse, it accepts flags after those arguments.
+func parseInterspersed(fs *flag.FlagSet, args []string) ([]string, error) {
+	var rest []string
+	for {
+		if err := fs.Parse(args); err != nil {
+			return nil, err
+		}
+		if fs.NArg() == 0 {
+			return rest, nil
+		}
+		rest = append(rest, fs.Arg(0))
+		args = fs.Args()[1:]
+	}
 }
 
 func writeTable(w io.Writer, results []gonotes.SearchResult, columns []string) error {
