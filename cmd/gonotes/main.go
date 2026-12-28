@@ -342,6 +342,7 @@ func runSearch(args []string, w io.Writer) error {
 	save := fs.String("s", "", "save the search as a note with this title")
 	asMarkdown := fs.Bool("md", false, "print a markdown table")
 	asJSON := fs.Bool("json", false, "print JSON, including all frontmatter")
+	asFiles := fs.Bool("files", false, "print only file paths, one per line")
 
 	fs.Usage = func() {
 		fmt.Fprint(os.Stderr, `Usage: gonotes search [flags] [name]
@@ -370,16 +371,22 @@ Flags:
 		}
 	})
 	hasQuery := len(include) > 0 || len(exclude) > 0
+	formats := 0
+	for _, set := range []bool{*asMarkdown, *asJSON, *asFiles} {
+		if set {
+			formats++
+		}
+	}
 
 	switch {
 	case fs.NArg() > 1:
 		return fmt.Errorf("unexpected arguments: %s (flags must come before the name)", strings.Join(fs.Args()[1:], " "))
 	case fs.NArg() == 1 && (saving || hasQuery):
 		return fmt.Errorf("cannot combine a saved search name with -s, -T or -X")
-	case *asMarkdown && *asJSON:
-		return fmt.Errorf("cannot use both -md and -json")
-	case saving && (*asMarkdown || *asJSON):
-		return fmt.Errorf("cannot combine -s with -md or -json")
+	case formats > 1:
+		return fmt.Errorf("use only one of -md, -json and -files")
+	case saving && formats > 0:
+		return fmt.Errorf("cannot combine -s with -md, -json or -files")
 	}
 
 	terms := append([]string{}, include...)
@@ -431,12 +438,24 @@ Flags:
 	switch {
 	case *asJSON:
 		return writeJSON(w, results)
+	case *asFiles:
+		for _, r := range results {
+			if _, err := fmt.Fprintln(w, notePath(r)); err != nil {
+				return err
+			}
+		}
+		return nil
 	case *asMarkdown:
 		_, err := fmt.Fprint(w, gonotes.MarkdownTable(results, columns))
 		return err
 	default:
 		return writeTable(w, results, columns)
 	}
+}
+
+// notePath returns the path of a result relative to the working directory.
+func notePath(r gonotes.SearchResult) string {
+	return filepath.Join("notes", "by", "id", r.Filename)
 }
 
 func writeTable(w io.Writer, results []gonotes.SearchResult, columns []string) error {
@@ -466,7 +485,7 @@ func writeJSON(w io.Writer, results []gonotes.SearchResult) error {
 		items = append(items, item{
 			ID:          r.ID,
 			Title:       r.Title,
-			Path:        filepath.Join("notes", "by", "id", r.Filename),
+			Path:        notePath(r),
 			Tags:        append([]string{}, r.Tags...),
 			Frontmatter: r.Frontmatter.Values(),
 		})

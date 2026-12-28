@@ -125,6 +125,7 @@ gonotes search -T todo/item -T todo/status/doing,todo/status/new -X todo/hidden
 gonotes search -T bookmark -c tags,href   # extra columns from frontmatter
 gonotes search -T bookmark -md            # markdown table
 gonotes search -T bookmark -json          # JSON with all frontmatter
+gonotes search -T bookmark -files         # only file paths, one per line
 gonotes search                            # all notes
 ```
 
