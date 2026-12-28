@@ -330,14 +330,18 @@ type SearchResult struct {
 
 // SavedSearch is a search defined in the frontmatter of a note.
 type SavedSearch struct {
-	// Name is the directory name under notes/by/search/: the slug of the
-	// note title, or the note ID for untitled notes.
+	// Name is the slug of the note title. Names are not necessarily unique.
 	Name     string
 	NoteID   string
 	Filename string
 	Query    Query
 	Columns  []string
 	Format   string
+}
+
+// dirName returns the name of the symlink directory under notes/by/search/.
+func (s SavedSearch) dirName() string {
+	return strings.TrimSuffix(s.Filename, ".md")
 }
 
 // Search returns the notes matching q, newest ID first.
@@ -349,7 +353,8 @@ func Search(baseDir string, q Query) ([]SearchResult, []ScanError, error) {
 	return searchFiles(files, q, ""), errs, nil
 }
 
-// RunSavedSearch runs the saved search with the given name.
+// RunSavedSearch runs the saved search with the given name or note ID. It fails
+// if several searches have that name.
 func RunSavedSearch(baseDir, name string) (*SavedSearch, []SearchResult, []ScanError, error) {
 	files, errs, err := readNoteFiles(filepath.Join(baseDir, "notes", "by", "id"))
 	if err != nil {
@@ -357,19 +362,27 @@ func RunSavedSearch(baseDir, name string) (*SavedSearch, []SearchResult, []ScanE
 	}
 	searches, searchErrs := savedSearches(files)
 	errs = append(errs, searchErrs...)
-	for i := range searches {
-		if s := &searches[i]; s.Name == name {
-			return s, searchFiles(files, s.Query, s.Filename), errs, nil
-		}
+	searches = slices.DeleteFunc(searches, func(s SavedSearch) bool {
+		return s.Name != name && s.NoteID != linkTargetID(name)
+	})
+	switch len(searches) {
+	case 0:
+		return nil, nil, errs, fmt.Errorf("no valid saved search named %q", name)
+	case 1:
+		s := &searches[0]
+		return s, searchFiles(files, s.Query, s.Filename), errs, nil
 	}
-	return nil, nil, errs, fmt.Errorf("no valid saved search named %q", name)
+	var b strings.Builder
+	for _, s := range searches {
+		b.WriteString("\n  " + s.dirName())
+	}
+	return nil, nil, errs, fmt.Errorf("multiple saved searches named %q, use an ID instead:%s", name, b.String())
 }
 
 // SaveSearch creates a note that defines a saved search, including its current
 // results and symlinks. Later changes are picked up by a rebuild.
 func SaveSearch(baseDir, title string, q Query, columns []string) (*Note, error) {
-	name := slugify(title)
-	if name == "" {
+	if slugify(title) == "" {
 		return nil, errors.New("save search: title must contain letters or digits")
 	}
 	if q.IsEmpty() {
@@ -380,12 +393,6 @@ func SaveSearch(baseDir, title string, q Query, columns []string) (*Note, error)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, fmt.Errorf("save search: %w", err)
 	}
-	for i := range files {
-		if _, ok := files[i].Frontmatter.Get(searchKey); ok && searchName(&files[i]) == name {
-			return nil, fmt.Errorf("save search: %q already exists in %s", name, files[i].Filename)
-		}
-	}
-
 	opts := PrepareOptions{
 		Title:            title,
 		ExtraFrontmatter: []FrontmatterField{{Key: searchKey, Value: q.String()}},
@@ -400,7 +407,7 @@ func SaveSearch(baseDir, title string, q Query, columns []string) (*Note, error)
 	if err != nil {
 		return nil, fmt.Errorf("save search: %w", err)
 	}
-	if err := createSearchLinks(baseDir, files, SavedSearch{Name: name, Query: q}); err != nil {
+	if err := createSearchLinks(baseDir, files, SavedSearch{Filename: NoteFilename(note.ID, note.Slug), Query: q}); err != nil {
 		return nil, fmt.Errorf("save search: %w", err)
 	}
 	return note, nil
@@ -469,7 +476,7 @@ func rebuildSearchLinks(baseDir string, files []noteFile) error {
 
 // createSearchLinks recreates the symlink directory of a single saved search.
 func createSearchLinks(baseDir string, files []noteFile, s SavedSearch) error {
-	dir := filepath.Join("notes", "by", "search", s.Name)
+	dir := filepath.Join("notes", "by", "search", s.dirName())
 	if err := os.RemoveAll(filepath.Join(baseDir, dir)); err != nil {
 		return err
 	}
@@ -511,7 +518,7 @@ func searchFiles(files []noteFile, q Query, exclude string) []SearchResult {
 }
 
 // savedSearches returns the valid saved searches in files, oldest ID first.
-// When names collide the oldest note wins and the others are reported.
+// Invalid searches are reported.
 func savedSearches(files []noteFile) ([]SavedSearch, []ScanError) {
 	var searches []SavedSearch
 	var errs []ScanError
@@ -525,31 +532,14 @@ func savedSearches(files []noteFile) ([]SavedSearch, []ScanError) {
 			errs = append(errs, ScanError{Filename: nf.Filename, Message: err.Error()})
 			continue
 		}
-		s.Name = searchName(nf)
+		s.Name = nf.Slug
 		s.Filename = nf.Filename
 		searches = append(searches, s)
 	}
 	slices.SortFunc(searches, func(a, b SavedSearch) int {
 		return cmp.Or(compareIDs(a.NoteID, b.NoteID), strings.Compare(a.Filename, b.Filename))
 	})
-
-	owners := make(map[string]string, len(searches))
-	searches = slices.DeleteFunc(searches, func(s SavedSearch) bool {
-		if owner, ok := owners[s.Name]; ok {
-			errs = append(errs, ScanError{
-				Filename: s.Filename,
-				Message:  fmt.Sprintf("duplicate search name %q, already used by %s", s.Name, owner),
-			})
-			return true
-		}
-		owners[s.Name] = s.Filename
-		return false
-	})
 	return searches, errs
-}
-
-func searchName(nf *noteFile) string {
-	return cmp.Or(nf.Slug, nf.ID)
 }
 
 // parseSavedSearch reads the search settings from the frontmatter of note.

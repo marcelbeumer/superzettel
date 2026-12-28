@@ -189,7 +189,7 @@ func TestSearchOrdersNewestFirst(t *testing.T) {
 func TestSavedSearchLifecycle(t *testing.T) {
 	baseDir := t.TempDir()
 	idDir := filepath.Join(baseDir, "notes", "by", "id")
-	linkDir := filepath.Join(baseDir, "notes", "by", "search", "todo-board")
+	searchDir := filepath.Join(baseDir, "notes", "by", "search")
 
 	createNote := func(title string) *Note {
 		t.Helper()
@@ -211,13 +211,12 @@ func TestSavedSearchLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SaveSearch() err = %v", err)
 	}
-	if _, err := SaveSearch(baseDir, "Todo Board!", q, nil); err == nil {
-		t.Error("SaveSearch() with existing name err = <nil>, want error")
-	}
-	if _, err := SaveSearch(baseDir, "Nothing", Query{Include: []Filter{{FieldTag, []string{"nope"}}}}, nil); err != nil {
+	linkDir := filepath.Join(searchDir, board.ID+"-todo-board")
+	nothing, err := SaveSearch(baseDir, "Nothing", Query{Include: []Filter{{FieldTag, []string{"nope"}}}}, nil)
+	if err != nil {
 		t.Fatalf("SaveSearch() without results err = %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(baseDir, "notes", "by", "search", "nothing")); err != nil {
+	if _, err := os.Stat(filepath.Join(searchDir, nothing.ID+"-nothing")); err != nil {
 		t.Errorf("directory of search without results: %v", err)
 	}
 
@@ -281,6 +280,48 @@ func TestSavedSearchLifecycle(t *testing.T) {
 	}
 }
 
+func TestSavedSearchesWithSameName(t *testing.T) {
+	baseDir := t.TempDir()
+	idDir := filepath.Join(baseDir, "notes", "by", "id")
+	writeTestNote(t, idDir, "20260101-1-x.md", "---\ntags: a\n---\n")
+	writeTestNote(t, idDir, "20260101-2-s.md", "---\ntitle: S\nsearch: -T a\n---\n")
+	writeTestNote(t, idDir, "20260101-3-s.md", "---\ntitle: S\nsearch: -X -T a\n---\n")
+
+	report, err := ScanNotes(baseDir)
+	if err != nil {
+		t.Fatalf("ScanNotes() err = %v", err)
+	}
+	if len(report.Errors) != 0 {
+		t.Errorf("ScanNotes() errors = %v, want none", report.Errors)
+	}
+	if err := RebuildSymlinks(baseDir); err != nil {
+		t.Fatalf("RebuildSymlinks() err = %v", err)
+	}
+	for _, path := range []string{"20260101-2-s/20260101-1-x.md", "20260101-3-s/20260101-2-s.md"} {
+		if _, err := os.Stat(filepath.Join(baseDir, "notes", "by", "search", path)); err != nil {
+			t.Errorf("search symlink: %v", err)
+		}
+	}
+
+	_, _, _, err = RunSavedSearch(baseDir, "s")
+	if err == nil || !strings.Contains(err.Error(), "20260101-2-s") || !strings.Contains(err.Error(), "20260101-3-s") {
+		t.Errorf("RunSavedSearch(s) err = %v, want both candidates", err)
+	}
+	for _, name := range []string{"20260101-3", "20260101-3-s", "20260101-3-old-title"} {
+		s, _, _, err := RunSavedSearch(baseDir, name)
+		if err != nil {
+			t.Errorf("RunSavedSearch(%q) err = %v", name, err)
+			continue
+		}
+		if s.NoteID != "20260101-3" {
+			t.Errorf("RunSavedSearch(%q) ID = %q, want 20260101-3", name, s.NoteID)
+		}
+	}
+	if _, _, _, err := RunSavedSearch(baseDir, "nope"); err == nil {
+		t.Error("RunSavedSearch(nope) err = <nil>, want error")
+	}
+}
+
 func TestUpdateSearchNotes(t *testing.T) {
 	baseDir := t.TempDir()
 	idDir := filepath.Join(baseDir, "notes", "by", "id")
@@ -337,7 +378,6 @@ func TestScanNotesReportsInvalidSearches(t *testing.T) {
 	baseDir := t.TempDir()
 	idDir := filepath.Join(baseDir, "notes", "by", "id")
 	writeTestNote(t, idDir, "20260101-1-s.md", "---\ntitle: S\nsearch: -T a\n---\n")
-	writeTestNote(t, idDir, "20260101-2-s.md", "---\ntitle: S\nsearch: -T b\n---\n")
 	writeTestNote(t, idDir, "20260101-3-empty.md", "---\ntitle: Empty\nsearch:\n---\n")
 	writeTestNote(t, idDir, "20260101-4-format.md", "---\ntitle: Format\nsearch: -T a\nsearch-format: pie\n---\n")
 
@@ -350,7 +390,6 @@ func TestScanNotesReportsInvalidSearches(t *testing.T) {
 		got[e.Filename] = e.Message
 	}
 	for name, want := range map[string]string{
-		"20260101-2-s.md":      "duplicate search name",
 		"20260101-3-empty.md":  "empty",
 		"20260101-4-format.md": "invalid search-format",
 	} {
@@ -358,8 +397,8 @@ func TestScanNotesReportsInvalidSearches(t *testing.T) {
 			t.Errorf("error for %s = %q, want substring %q", name, got[name], want)
 		}
 	}
-	if len(got) != 3 {
-		t.Errorf("Errors = %v, want 3", report.Errors)
+	if len(got) != 2 {
+		t.Errorf("Errors = %v, want 2", report.Errors)
 	}
 }
 

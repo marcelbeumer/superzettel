@@ -43,7 +43,7 @@ Source of truth is `notes/by/id/`. Symlinks are derived from frontmatter:
 ```
 notes/by/id/20260328-1-my-note.md                   # the actual file
 notes/by/tags/programming/go/20260328-1-my-note.md  # symlink
-notes/by/search/go-notes/20260328-1-my-note.md      # symlink (saved search)
+notes/by/search/20260328-2-go-notes/20260328-1-my-note.md  # symlink (saved search)
 ```
 
 Files are stored in `files/` using ID-based folder names:
@@ -154,10 +154,11 @@ the name):
 gonotes search -s "Todo board" -T todo/item -T todo/status/doing,todo/status/new -c tags
 gonotes search todo-board
 gonotes search -json todo-board
+gonotes search 20260328-2                 # by ID
 ```
 
-The name is the slug of the note title, and must be unique among saved searches.
-Any note with a `search` field is a saved search:
+The name is the slug of the note title. If several searches share a name, use the
+ID instead. Any note with a `search` field is a saved search:
 
 ```
 ---
@@ -180,8 +181,8 @@ My own text.
 - **search-columns** -- extra frontmatter fields to show (optional)
 - **search-format** -- `table` (default) or `list`
 
-Each saved search gets a `notes/by/search/<name>/` directory with symlinks to the
-matching notes. If the note contains the two marker lines, the results are also
+Each saved search gets a directory in `notes/by/search/`, named like its note, with
+symlinks to the matching notes. If the note contains the two marker lines, the results are also
 written between them; text outside the markers is never changed. Remove the
 markers to turn this off.
 

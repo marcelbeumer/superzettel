@@ -346,8 +346,8 @@ func runSearch(args []string, w io.Writer) error {
 	fs.Usage = func() {
 		fmt.Fprint(os.Stderr, `Usage: gonotes search [flags] [name]
 
-Search notes, or run the saved search with the given name. Flags must come
-before the name.
+Search notes, or run the saved search with the given name or ID. Flags must
+come before the name.
 
 The filters -T, -t, -d, -i and -L can be repeated and combined. All must match; commas within one filter separate alternatives. Filters after -X exclude
 notes instead: a note matching any of them is left out.
