@@ -194,11 +194,8 @@ func RebuildSymlinks(baseDir string) error {
 	byDir := filepath.Join(baseDir, "notes", "by")
 	idDir := filepath.Join(byDir, "id")
 
-	for _, dir := range []string{"date", "tags"} {
-		p := filepath.Join(byDir, dir)
-		if err := os.RemoveAll(p); err != nil {
-			return fmt.Errorf("rebuild symlinks: remove %s: %w", dir, err)
-		}
+	if err := os.RemoveAll(filepath.Join(byDir, "tags")); err != nil {
+		return fmt.Errorf("rebuild symlinks: remove tags: %w", err)
 	}
 
 	files, _, err := readNoteFiles(idDir)
@@ -215,8 +212,5 @@ func RebuildSymlinks(baseDir string) error {
 		}
 	}
 
-	if err := rebuildBacklinks(baseDir, files); err != nil {
-		return err
-	}
 	return rebuildSearchLinks(baseDir, files)
 }

@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/google/go-cmp/cmp"
 )
 
 func TestScanNotes(t *testing.T) {
@@ -429,12 +431,22 @@ Body.`)
 		t.Error("stale tag directory still exists after rebuild")
 	}
 
+	entries, err := os.ReadDir(filepath.Join(baseDir, "notes", "by"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var dirs []string
+	for _, e := range entries {
+		dirs = append(dirs, e.Name())
+	}
+	if diff := cmp.Diff([]string{"id", "tags"}, dirs); diff != "" {
+		t.Errorf("directories mismatch (-want +got):\n%s", diff)
+	}
+
 	wantLinks := []struct {
 		link   string
 		target string
 	}{
-		{"notes/by/date/2026-03-28/20260328-1-hello.md", "20260328-1-hello.md"},
-		{"notes/by/date/2026-03-29/20260328-2-world.md", "20260328-2-world.md"},
 		{"notes/by/tags/foo/bar/20260328-1-hello.md", "20260328-1-hello.md"},
 		{"notes/by/tags/plain/20260328-1-hello.md", "20260328-1-hello.md"},
 		{"notes/by/tags/other/20260328-2-world.md", "20260328-2-world.md"},
@@ -472,7 +484,7 @@ tags: test
 		t.Fatalf("second RebuildSymlinks() err = %q", err)
 	}
 
-	link := filepath.Join(baseDir, "notes", "by", "date", "2026-03-28", "20260328-1-hello.md")
+	link := filepath.Join(baseDir, "notes", "by", "tags", "test", "20260328-1-hello.md")
 	resolved, err := filepath.EvalSymlinks(link)
 	if err != nil {
 		t.Fatalf("symlink cannot be resolved after second rebuild: %v", err)
@@ -511,9 +523,7 @@ Info.`)
 		link   string
 		target string
 	}{
-		{"notes/by/date/2026-02-12/2026-02-12-2233-05-pacman-cheatsheet.md", "2026-02-12-2233-05-pacman-cheatsheet.md"},
 		{"notes/by/tags/linux/pacman/2026-02-12-2233-05-pacman-cheatsheet.md", "2026-02-12-2233-05-pacman-cheatsheet.md"},
-		{"notes/by/date/2026-01-01/readme.md", "readme.md"},
 		{"notes/by/tags/meta/readme.md", "readme.md"},
 	}
 

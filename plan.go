@@ -5,7 +5,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"time"
 )
 
 type Link struct {
@@ -47,23 +46,10 @@ func NotePlan(note *Note) *Plan {
 }
 
 // linkEntries returns the symlinks for a note. The note must have had
-// deriveFields called before this (linkEntries reads note.Tags and
-// note.Frontmatter directly).
+// deriveFields called before this (linkEntries reads note.Tags directly).
 func linkEntries(note *Note, filename string) []Link {
 	var links []Link
 	seen := map[string]struct{}{}
-
-	if dateStr, ok := note.Frontmatter.Get("date"); ok {
-		t, err := time.Parse(dateLayout, dateStr)
-		if err == nil {
-			datePath := filepath.Join("notes", "by", "date", t.Format("2006-01-02"), filename)
-			seen[datePath] = struct{}{}
-			links = append(links, Link{
-				Path:   datePath,
-				Target: filepath.Join("..", "..", "id", filename),
-			})
-		}
-	}
 
 	for _, tag := range note.Tags {
 		parts := strings.Split(tag, "/")

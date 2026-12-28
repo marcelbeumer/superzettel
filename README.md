@@ -19,13 +19,12 @@ Body text with [[20260328-2]] wiki-style internal links.
 Recognized frontmatter fields:
 
 - **title** -- used for the filename slug and symlinks
-- **date** -- used for `notes/by/date/` symlinks
+- **date** -- used by `search -d`, in the format `yyyy-mm-dd hh:mm:ss`
 - **tags** -- comma- or space-separated, may be hierarchical (`foo/bar`); used for `notes/by/tags/` symlinks
 - **ignore-links** -- comma-separated glob patterns; matching `[[link]]` targets
   are excluded from broken-link checking during `rebuild`. Patterns use
   `filepath.Match` syntax (`*` matches within a single path segment, `?` matches
   one character). Example: `ignore-links: 20260403-99, drafts/*`
-
 - **search**, **search-columns**, **search-format** -- turn the note into a
   saved search, see [Saved searches](#saved-searches)
 
@@ -42,16 +41,10 @@ never changes and no date information is inferred from it.
 Source of truth is `notes/by/id/`. Symlinks are derived from frontmatter:
 
 ```
-notes/by/id/20260328-1-my-note.md              # the actual file
-notes/by/date/2026-03-28/20260328-1-my-note.md # symlink
+notes/by/id/20260328-1-my-note.md                   # the actual file
 notes/by/tags/programming/go/20260328-1-my-note.md  # symlink
 notes/by/search/go-notes/20260328-1-my-note.md      # symlink (saved search)
-notes/by/link/20260328-2-other/20260328-1-my-note.md  # symlink (backlink)
 ```
-
-`notes/by/link/<id>-<title>/` holds the backlinks of a note: symlinks to all notes
-that link to it. Backlinks are updated by `rebuild`, not by `new`. Links in the
-generated results of [saved searches](#saved-searches) don't count.
 
 Files are stored in `files/` using ID-based folder names:
 

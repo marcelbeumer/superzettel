@@ -25,7 +25,6 @@ func writeTestNote(t *testing.T, dir, filename, content string) {
 
 func snapshotNoteSymlinks(baseDir string) (map[string]string, error) {
 	paths := []string{
-		filepath.Join(baseDir, "notes", "by", "date"),
 		filepath.Join(baseDir, "notes", "by", "tags"),
 	}
 	out := map[string]string{}

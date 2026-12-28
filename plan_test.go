@@ -29,32 +29,12 @@ Body.`))
 	}
 
 	wantPaths := []string{
-		filepath.Join("notes", "by", "date", "2026-03-28", "20260328-1-hello-world.md"),
 		filepath.Join("notes", "by", "tags", "foo", "bar", "20260328-1-hello-world.md"),
 		filepath.Join("notes", "by", "tags", "plain", "20260328-1-hello-world.md"),
 	}
 
 	if diff := cmp.Diff(wantPaths, gotPaths); diff != "" {
 		t.Errorf("link paths diff (-want, +got):\n%s", diff)
-	}
-}
-
-func TestNotePlanNoDate(t *testing.T) {
-	note, err := ReadNote("20260328-1", strings.NewReader(`---
-title: No Date
-tags: foo
----`))
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	plan := NotePlan(note)
-
-	datePfx := filepath.Join("notes", "by", "date")
-	for _, l := range plan.Links {
-		if strings.HasPrefix(l.Path, datePfx) {
-			t.Errorf("unexpected date link: %s", l.Path)
-		}
 	}
 }
 
@@ -69,11 +49,8 @@ date: 2026-03-28 14:30:00
 
 	plan := NotePlan(note)
 
-	if len(plan.Links) != 1 {
-		t.Errorf("expected 1 link (date only), got %d", len(plan.Links))
-	}
-	if !strings.Contains(plan.Links[0].Path, "date") {
-		t.Errorf("expected date link, got %s", plan.Links[0].Path)
+	if len(plan.Links) != 0 {
+		t.Errorf("NotePlan() links = %v, want none", plan.Links)
 	}
 }
 
@@ -126,10 +103,6 @@ func TestPlanCreateLinksCreatesSymlinks(t *testing.T) {
 	plan := &Plan{
 		Links: []Link{
 			{
-				Path:   filepath.Join("notes", "by", "date", "2026-03-28", filename),
-				Target: filepath.Join("..", "..", "id", filename),
-			},
-			{
 				Path:   filepath.Join("notes", "by", "tags", "foo", "bar", filename),
 				Target: filepath.Join("..", "..", "..", "id", filename),
 			},
@@ -171,12 +144,12 @@ func TestPlanCreateLinksCreatesSymlinks(t *testing.T) {
 func TestPlanString(t *testing.T) {
 	plan := &Plan{
 		Links: []Link{
-			{Path: "notes/by/date/2026-03-28/20260328-1-hello.md", Target: "../../id/20260328-1-hello.md"},
+			{Path: "notes/by/tags/foo/20260328-1-hello.md", Target: "../../id/20260328-1-hello.md"},
 		},
 	}
 
 	got := plan.String()
-	if !strings.Contains(got, "link:  notes/by/date/2026-03-28/20260328-1-hello.md -> ../../id/20260328-1-hello.md") {
+	if !strings.Contains(got, "link:  notes/by/tags/foo/20260328-1-hello.md -> ../../id/20260328-1-hello.md") {
 		t.Errorf("String() missing link line, got:\n%s", got)
 	}
 }

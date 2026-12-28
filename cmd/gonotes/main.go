@@ -84,7 +84,7 @@ func runNew(args []string) error {
 		fmt.Fprintf(os.Stderr, `Usage: gonotes new [flags] [-]
 
 Create a new note. Writes the note to notes/by/id/ and creates symlinks
-under notes/by/date/ and notes/by/tags/.
+under notes/by/tags/.
 
 Input sources (at most one):
   -           read from stdin

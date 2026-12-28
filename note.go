@@ -177,6 +177,18 @@ func parseInternalLinks(body string) []string {
 	return links
 }
 
+// linkTargetID returns the note ID that a wiki-link target refers to. Targets
+// may include a slug, as in "20260328-1-my-note". Other targets are returned
+// unchanged.
+func linkTargetID(target string) string {
+	if !strings.Contains(target, "/") {
+		if m := reIDPrefix.FindStringSubmatch(target); m != nil {
+			return m[1] + "-" + m[2]
+		}
+	}
+	return target
+}
+
 func (n *Note) Markdown() string {
 	var b strings.Builder
 
