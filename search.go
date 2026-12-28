@@ -236,7 +236,44 @@ type Query struct {
 // default for empty values, that of the same column in Query.Columns applies.
 type SortKey struct {
 	Column string
-	Desc   bool
+	// Order holds the values that sort before all others, in that order. Case is
+	// ignored.
+	Order []string
+	Desc  bool // reverses the whole order, including that of Order
+}
+
+// parseSortOrder parses a comma separated list of values.
+func parseSortOrder(s string) ([]string, error) {
+	var order []string
+	for v := range strings.SplitSeq(s, ",") {
+		if v = oneLine(v); v != "" {
+			order = append(order, v)
+		}
+	}
+	if len(order) == 0 {
+		return nil, errors.New("no values given")
+	}
+	return order, nil
+}
+
+// compare compares two results by k.
+func (k SortKey) compare(a, b SearchResult) int {
+	valueA, valueB := a.Column(k.Column), b.Column(k.Column)
+	c := cmp.Or(cmp.Compare(k.rank(valueA), k.rank(valueB)), compareNatural(valueA, valueB))
+	if k.Desc {
+		return -c
+	}
+	return c
+}
+
+// rank returns the position of value in k.Order, or the position after the last
+// one if it isn't listed.
+func (k SortKey) rank(value string) int {
+	i := slices.IndexFunc(k.Order, func(v string) bool { return strings.EqualFold(v, value) })
+	if i < 0 {
+		return len(k.Order)
+	}
+	return i
 }
 
 // parseSortKey parses a column optionally followed by a direction, such as
@@ -258,7 +295,7 @@ func parseSortKey(s string) (SortKey, error) {
 	return SortKey{Column: column, Desc: desc}, nil
 }
 
-// String returns k in the syntax accepted by parseSortKey.
+// String returns k in the syntax accepted by parseSortKey, which leaves out Order.
 func (k SortKey) String() string {
 	if k.Desc {
 		return k.Column + ":desc"
@@ -301,6 +338,7 @@ func QueryFlags(fs *flag.FlagSet) func() (Query, error) {
 	var q Query
 	excluding := false
 	var fieldFilter *Filter // set directly after -Fk, for -Fv to complete
+	sortColumns := 0        // number of columns in the -s directly before, for -so
 	for _, ff := range filterFlags {
 		fs.Func(ff.name, ff.usage, func(v string) error {
 			f, err := NewFilter(ff.field, v)
@@ -313,6 +351,7 @@ func QueryFlags(fs *flag.FlagSet) func() (Query, error) {
 			}
 			*filters = append(*filters, f)
 			fieldFilter = nil
+			sortColumns = 0
 			if f.Field == FieldKey {
 				fieldFilter = &(*filters)[len(*filters)-1]
 			}
@@ -334,6 +373,7 @@ func QueryFlags(fs *flag.FlagSet) func() (Query, error) {
 	fs.BoolFunc("X", "exclude: all filters after this flag must not match", func(string) error {
 		excluding = true
 		fieldFilter = nil
+		sortColumns = 0
 		return nil
 	})
 	fs.BoolVar(&q.List, "l", false, "list the searches embedded in notes, instead of notes")
@@ -349,6 +389,7 @@ func QueryFlags(fs *flag.FlagSet) func() (Query, error) {
 		}
 		q.Columns = append(q.Columns, columns...)
 		fieldFilter = nil
+		sortColumns = 0
 		return nil
 	})
 	fs.Func("s", "sort by these `columns`, which can be any that -c accepts, each optionally followed by =value for what empty cells sort as, and then :asc or :desc (date:desc,tags/todo/priority=p4)", func(v string) error {
@@ -364,6 +405,21 @@ func QueryFlags(fs *flag.FlagSet) func() (Query, error) {
 			q.Sort = append(q.Sort, key)
 		}
 		fieldFilter = nil
+		sortColumns = len(columns)
+		return nil
+	})
+	fs.Func("so", "with -s directly before it: sort these comma separated `values` of its columns before all others, in this order", func(v string) error {
+		if sortColumns == 0 {
+			return errors.New("must directly follow -s")
+		}
+		order, err := parseSortOrder(v)
+		if err != nil {
+			return err
+		}
+		for i := len(q.Sort) - sortColumns; i < len(q.Sort); i++ {
+			q.Sort[i].Order = order
+		}
+		sortColumns = 0
 		return nil
 	})
 	return func() (Query, error) {
@@ -474,12 +530,18 @@ func (q Query) String() string {
 	if len(q.Columns) > 0 {
 		terms = append(terms, "-c "+quoteArg(strings.Join(q.Columns, ",")))
 	}
-	if len(q.Sort) > 0 {
-		keys := make([]string, len(q.Sort))
-		for i, k := range q.Sort {
-			keys[i] = k.String()
+	for rest := q.Sort; len(rest) > 0; {
+		// An order applies to all columns of the -s before it.
+		order := rest[0].Order
+		var keys []string
+		for len(rest) > 0 && slices.Equal(rest[0].Order, order) {
+			keys = append(keys, rest[0].String())
+			rest = rest[1:]
 		}
 		terms = append(terms, "-s "+quoteArg(strings.Join(keys, ",")))
+		if len(order) > 0 {
+			terms = append(terms, "-so "+quoteArg(strings.Join(order, ",")))
+		}
 	}
 	return strings.Join(terms, " ")
 }
@@ -532,11 +594,7 @@ func runQuery(files []noteFile, q Query, exclude string) ([]SearchResult, []Scan
 	keys := q.sortKeys()
 	slices.SortStableFunc(results, func(a, b SearchResult) int {
 		for _, k := range keys {
-			c := compareNatural(a.Column(k.Column), b.Column(k.Column))
-			if k.Desc {
-				c = -c
-			}
-			if c != 0 {
+			if c := k.compare(a, b); c != 0 {
 				return c
 			}
 		}

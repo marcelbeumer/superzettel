@@ -209,6 +209,22 @@ superzettel search -T todo/item -c title,tags/todo/priority=p4 -s tags/todo/prio
 superzettel search -T todo/item -s tags/todo/priority=p4:desc
 ```
 
+To choose the order of values yourself, add `-so` directly after `-s`, with the values
+to put first:
+
+```
+superzettel search -T todo/item -s tags/todo/status,title -so next,doing,hold
+```
+
+This shows the items with status `next`, `doing` and `hold` first, in that order, and
+then all others in their normal order. With `:desc` everything is reversed, so the
+others come first.
+
+- It only sorts. Use filters to leave out results.
+- Values are separated by commas and must match the whole cell, ignoring case.
+- It applies to all columns of the `-s` before it. For a different order per column,
+  repeat both: `-s tags/todo/status -so next,doing -s tags/todo/topic -so home`.
+
 ### Searches in notes
 
 To embed a search in a note, add these two lines to its body and run `rebuild`:

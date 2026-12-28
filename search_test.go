@@ -94,6 +94,23 @@ func TestParseQuery(t *testing.T) {
 			Sort: []SortKey{{Column: "tags", Desc: true}, {Column: "tags/desc"}, {Column: "tags/desc", Desc: true}},
 		}},
 		{in: "-s -T a", wantErr: true},
+		{in: "-s id -s tags/a,title:desc -so 'x, in progress' -s date", want: Query{
+			Sort: []SortKey{
+				{Column: "id"},
+				{Column: "tags/a", Order: []string{"x", "in progress"}},
+				{Column: "title", Order: []string{"x", "in progress"}, Desc: true},
+				{Column: "date"},
+			},
+		}},
+		{in: "-s id -so x -s title -so y", want: Query{
+			Sort: []SortKey{{Column: "id", Order: []string{"x"}}, {Column: "title", Order: []string{"y"}}},
+		}},
+		{in: "-so x", wantErr: true},
+		{in: "-s id -so ,", wantErr: true},
+		{in: "-s id -T a -so x", wantErr: true},
+		{in: "-s id -c id -so x", wantErr: true},
+		{in: "-s id -X -so x -T a", wantErr: true},
+		{in: "-s id -so x -so y", wantErr: true},
 		{in: "-c tags//", wantErr: true},
 		{in: "-c tags:todo/topic", wantErr: true},
 		{in: "-c tags:todo", wantErr: true},
@@ -126,6 +143,7 @@ func TestQueryString(t *testing.T) {
 		{"-T a/b,c -X -L 20260328-1", "-T a/b,c -X -L 20260328-1"},
 		{"-t 'loop engineering'", `-t "loop engineering"`},
 		{"-c id,tags -T a -X -T b", "-T a -X -T b -c id,tags"},
+		{"-s a,b:desc -so 'x,y z' -s c -s d", `-s a,b:desc -so "x,y z" -s c,d`},
 		{"-Fk a -Fv 'x|y' -Fk b", `-Fk a -Fv "x|y" -Fk b`},
 		{`-t '\.go$'`, `-t '\.go$'`},
 		{`-t "it's #1"`, `-t "it's #1"`},
@@ -455,6 +473,13 @@ func TestSearchSort(t *testing.T) {
 		{"-T x -s tags/prio=p3:desc", "b d a C"},
 		{"-T x -c tags/prio=p3 -s tags/prio", "a C d b"},          // default of the shown column
 		{"-T x -c tags/prio=p1 -s tags/prio=p99:desc", "d b a C"}, // own default wins
+		{"-T x -s tags/prio -so p10", "b d a C"},                  // others in normal order
+		{"-T x -s tags/prio:desc -so p10", "a C d b"},
+		{"-T x -s title -so c,nope,D", "C d a b"},
+		{"-T x -s title:desc -so c,D", "b a d C"},
+		{"-T x -s tags/prio=p10 -so p10", "d b a C"},
+		{"-T x -s tags/prio,title -so p10,c", "b d C a"}, // applies to both columns
+		{"-T x -s tags/prio -so p10 -s title", "b d a C"},
 	}
 	for _, tt := range tests {
 		q, err := ParseQuery(tt.query)
