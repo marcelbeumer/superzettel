@@ -155,13 +155,7 @@ func ScanNotes(baseDir string) (*RebuildReport, error) {
 			if matchesAny(target, n.ignoreLinks) {
 				continue
 			}
-			targetID := target
-			if !strings.Contains(target, "/") {
-				if m := reIDPrefix.FindStringSubmatch(target); m != nil {
-					targetID = m[1] + "-" + m[2]
-				}
-			}
-			if _, exists := idSet[targetID]; exists {
+			if _, exists := idSet[linkTargetID(target)]; exists {
 				continue
 			}
 			filePath := filepath.Join(filesDir, target)
@@ -221,5 +215,8 @@ func RebuildSymlinks(baseDir string) error {
 		}
 	}
 
+	if err := rebuildBacklinks(baseDir, files); err != nil {
+		return err
+	}
 	return rebuildSearchLinks(baseDir, files)
 }

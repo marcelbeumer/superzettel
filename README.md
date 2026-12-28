@@ -46,7 +46,12 @@ notes/by/id/20260328-1-my-note.md              # the actual file
 notes/by/date/2026-03-28/20260328-1-my-note.md # symlink
 notes/by/tags/programming/go/20260328-1-my-note.md  # symlink
 notes/by/search/go-notes/20260328-1-my-note.md      # symlink (saved search)
+notes/by/link/20260328-2/20260328-1-my-note.md      # symlink (backlink)
 ```
+
+`notes/by/link/<id>/` holds the backlinks of a note: symlinks to all notes that
+link to `<id>`. Backlinks are updated by `rebuild`, not by `new`. Links in the
+generated results of [saved searches](#saved-searches) don't count.
 
 Files are stored in `files/` using ID-based folder names:
 
