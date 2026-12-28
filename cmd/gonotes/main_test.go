@@ -99,12 +99,12 @@ func TestRunSearch(t *testing.T) {
 	wantTable := "ID           TITLE         TAGS\n" +
 		"20260101-10  Longer title  todo/doing\n" +
 		"20260101-1   One           todo/new\n"
-	query := []string{"-T", "todo/new,todo/doing", "-X", "-T", "hidden", "-c", "tags"}
+	query := []string{"-T", "todo/new,todo/doing", "-X", "-T", "hidden", "-c", "id,title,tags"}
 	if got := run(query...); got != wantTable {
 		t.Errorf("table = %q, want %q", got, wantTable)
 	}
 
-	wantMarkdown := "| Note |\n|---|\n| [[20260101-2]] Hidden |\n"
+	wantMarkdown := "| id | title |\n|---|---|\n| [[20260101-2]] | Hidden |\n"
 	if got := run("-md", "-T", "hidden"); got != wantMarkdown {
 		t.Errorf("markdown = %q, want %q", got, wantMarkdown)
 	}
@@ -151,10 +151,14 @@ func TestRunSearch(t *testing.T) {
 	}
 
 	// Search notes can be listed with their filters.
-	want := "| Note | search |\n|---|---|\n| [["
-	if got := run("-md", "-Fk", "search", "-c", "search"); !strings.HasPrefix(got, want) ||
-		!strings.HasSuffix(got, "]] My Search | -T todo/new,todo/doing -X -T hidden |\n") {
-		t.Errorf("list of searches = %q", got)
+	want := "| title | search |\n|---|---|\n| My Search | -T todo/new,todo/doing -X -T hidden -c id,title,tags |\n"
+	if got := run("-md", "-Fk", "search", "-c", "title,search"); got != want {
+		t.Errorf("list of searches = %q, want %q", got, want)
+	}
+
+	// Columns given on the command line replace the saved ones.
+	if got, want := run("-c", "title", "my-search"), "TITLE\nLonger title\nOne\n"; got != want {
+		t.Errorf("saved search with -c = %q, want %q", got, want)
 	}
 
 	// Every filter survives saving. The link comes from outside the results.

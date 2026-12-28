@@ -40,6 +40,11 @@ func TestParseQuery(t *testing.T) {
 		{in: "-d 2026-03..,..2025", want: Query{Include: []Filter{{FieldDate, []string{"2026-03..", "..2025"}}}}},
 		{in: "-X -Fk search-columns", want: Query{Exclude: []Filter{{FieldKey, []string{"search-columns"}}}}},
 		{in: "-Fk 'a b'", wantErr: true},
+		{in: "-c id,tags -T a -c 'x, y'", want: Query{
+			Include: []Filter{{FieldTag, []string{"a"}}},
+			Columns: []string{"id", "tags", "x", "y"},
+		}},
+		{in: "-c ,", wantErr: true},
 		{in: "-d ..", wantErr: true},
 		{in: "-d 2026-3", wantErr: true},
 		{in: "-d 2026-02-30", wantErr: true},
@@ -65,6 +70,7 @@ func TestQueryString(t *testing.T) {
 	tests := []struct{ in, want string }{
 		{"-T a/b,c -X -L 20260328-1", "-T a/b,c -X -L 20260328-1"},
 		{"-t 'loop engineering'", `-t "loop engineering"`},
+		{"-c id,tags -T a -X -T b", "-T a -X -T b -c id,tags"},
 		{`-t "it's #1"`, `-t "it's #1"`},
 		{`-t '$5 "deal"'`, `-t '$5 "deal"'`},
 	}
@@ -210,16 +216,16 @@ func TestSavedSearchLifecycle(t *testing.T) {
 		}
 		return note
 	}
-	q := Query{Include: []Filter{{FieldTag, []string{"todo"}}}}
+	q := Query{Include: []Filter{{FieldTag, []string{"todo"}}}, Columns: []string{"id", "title", "href"}}
 
 	// Saving fills in the current results and symlinks.
 	note := createNote("A | B")
-	board, err := SaveSearch(baseDir, "Todo board", q, []string{"href"})
+	board, err := SaveSearch(baseDir, "Todo board", q)
 	if err != nil {
 		t.Fatalf("SaveSearch() err = %v", err)
 	}
 	linkDir := filepath.Join(searchDir, board.ID+"-todo-board")
-	nothing, err := SaveSearch(baseDir, "Nothing", Query{Include: []Filter{{FieldTag, []string{"nope"}}}}, nil)
+	nothing, err := SaveSearch(baseDir, "Nothing", Query{Include: []Filter{{FieldTag, []string{"nope"}}}})
 	if err != nil {
 		t.Fatalf("SaveSearch() without results err = %v", err)
 	}
@@ -245,7 +251,7 @@ func TestSavedSearchLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantRow := "| Note | href |\n|---|---|\n| [[" + note.ID + `]] A \| B | https://example.com |` + "\n" + searchBlockEnd
+	wantRow := "| id | title | href |\n|---|---|---|\n| [[" + note.ID + `]] | A \| B | https://example.com |` + "\n" + searchBlockEnd
 	if !strings.Contains(string(data), wantRow) {
 		t.Errorf("board note = %q, want substring %q", data, wantRow)
 	}
@@ -334,7 +340,7 @@ func TestUpdateSearchNotes(t *testing.T) {
 	idDir := filepath.Join(baseDir, "notes", "by", "id")
 	writeTestNote(t, idDir, "20260101-1-x.md", "---\ntitle: X\ntags: a\n---\n")
 
-	const head = "---\ntitle: S\ntags: a\nsearch:   '-T a' # comment\nsearch-format: list\nsearch-columns: tags\n---\nBefore\n" + searchBlockBegin + "\n"
+	const head = "---\ntitle: S\ntags: a\nsearch:   '-T a -c title,tags' # comment\n---\nBefore\n" + searchBlockBegin + "\n"
 	const tail = searchBlockEnd + "\nAfter\n\n"
 	writeTestNote(t, idDir, "20260101-2-s.md", head+"old\n"+tail)
 	const noMarkers = "---\ntitle: Plain\nsearch: -T a\n---\nBody\n"
@@ -367,7 +373,7 @@ func TestUpdateSearchNotes(t *testing.T) {
 	}
 
 	// Everything outside the block is intact, and the note doesn't list itself.
-	want := head + "- [[20260101-1]] X (tags: a)\n" + tail
+	want := head + "| title | tags |\n|---|---|\n| X | a |\n" + tail
 	if diff := cmp.Diff(want, read("20260101-2-s.md")); diff != "" {
 		t.Errorf("note mismatch (-want +got):\n%s", diff)
 	}
@@ -386,7 +392,7 @@ func TestScanNotesReportsInvalidSearches(t *testing.T) {
 	idDir := filepath.Join(baseDir, "notes", "by", "id")
 	writeTestNote(t, idDir, "20260101-1-s.md", "---\ntitle: S\nsearch: -T a\n---\n")
 	writeTestNote(t, idDir, "20260101-3-empty.md", "---\ntitle: Empty\nsearch:\n---\n")
-	writeTestNote(t, idDir, "20260101-4-format.md", "---\ntitle: Format\nsearch: -T a\nsearch-format: pie\n---\n")
+	writeTestNote(t, idDir, "20260101-4-flag.md", "---\ntitle: Flag\nsearch: -T a -files\n---\n")
 
 	report, err := ScanNotes(baseDir)
 	if err != nil {
@@ -397,8 +403,8 @@ func TestScanNotesReportsInvalidSearches(t *testing.T) {
 		got[e.Filename] = e.Message
 	}
 	for name, want := range map[string]string{
-		"20260101-3-empty.md":  "empty",
-		"20260101-4-format.md": "invalid search-format",
+		"20260101-3-empty.md": "empty",
+		"20260101-4-flag.md":  "not defined: -files",
 	} {
 		if !strings.Contains(got[name], want) {
 			t.Errorf("error for %s = %q, want substring %q", name, got[name], want)

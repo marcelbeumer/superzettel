@@ -25,8 +25,7 @@ Recognized frontmatter fields:
   are excluded from broken-link checking during `rebuild`. Patterns use
   `filepath.Match` syntax (`*` matches within a single path segment, `?` matches
   one character). Example: `ignore-links: 20260403-99, drafts/*`
-- **search**, **search-columns**, **search-format** -- turn the note into a
-  saved search, see [Saved searches](#saved-searches)
+- **search** -- turns the note into a saved search, see [Saved searches](#saved-searches)
 
 All other frontmatter fields are preserved but ignored.
 
@@ -127,17 +126,17 @@ gonotes search -i 202603                  # ID, or the start of one
 gonotes search -L 20260328-1              # notes linking to 20260328-1 (backlinks)
 gonotes search -Fk href                   # notes that have a href field
 gonotes search -T bookmark -X -t draft -T archive
-gonotes search -T bookmark -c tags,href   # extra columns from frontmatter
+gonotes search -T bookmark -c title,href  # choose the columns
 gonotes search -T bookmark -md            # markdown table
 gonotes search -T bookmark -json          # JSON with all frontmatter
 gonotes search -T bookmark -files         # only file paths, one per line
 gonotes search                            # all notes
 ```
 
-The filters `-T` (tag), `-t` (title), `-d` (date), `-i` (ID), `-L` (links to)
-and `-Fk` (has frontmatter field) can be repeated and combined. All of them must match; commas within one filter separate
-alternatives. Filters after `-X` exclude instead: a note matching any of them is
-left out.
+The filters `-T` (tag), `-t` (title), `-d` (date), `-i` (ID), `-L` (links to) and
+`-Fk` (has frontmatter field) can be repeated and combined. All of them must match;
+commas within one filter separate alternatives. Filters after `-X` exclude
+instead: a note matching any of them is left out.
 
 - A tag also matches the tags below it: `todo` matches `todo/item`.
 - Titles match on any part, ignoring case and punctuation. For words in any order,
@@ -146,13 +145,16 @@ left out.
   out one end for an open range: `2026-03..` or `..2026-05`. Notes without a valid
   `date` never match.
 
+`-c` sets the columns to show, in that order: `id`, `title` or any frontmatter
+field. The default is `id,title`.
+
 ### Saved searches
 
 `-s` saves a search as a note, which can then be run by name (flags go before
 the name):
 
 ```
-gonotes search -s "Todo board" -T todo/item -T todo/status/doing,todo/status/new -c tags
+gonotes search -s "Todo board" -T todo/item -T todo/status/doing,todo/status/new -c id,title,tags
 gonotes search todo-board
 gonotes search -json todo-board
 gonotes search 20260328-2                 # by ID
@@ -164,9 +166,7 @@ ID instead. Any note with a `search` field is a saved search:
 ```
 ---
 title: Todo board
-search: -T todo/item -T todo/status/doing,todo/status/new -X -T todo/hidden
-search-columns: tags
-search-format: table
+search: -T todo/item -T todo/status/doing,todo/status/new -X -T todo/hidden -c id,title,tags
 ---
 
 My own text.
@@ -175,24 +175,22 @@ My own text.
 <!-- search:end -->
 ```
 
-- **search** -- the filters, written exactly as on the command line: `-T`, `-t`,
-  `-d`, `-i`, `-L`, `-Fk` and `-X`. Quote values with spaces: `-t "loop engineering"`. If a
-  value contains `: ` or ` #`, YAML needs quotes around the whole line too:
-  `search: '-t "loop: engineering"'`
-- **search-columns** -- extra frontmatter fields to show (optional)
-- **search-format** -- `table` (default) or `list`
+The `search` field holds filters and columns, written exactly as on the command
+line. Quote values with spaces: `-t "loop engineering"`. If a value contains `: `
+or ` #`, YAML needs quotes around the whole line too:
+`search: '-t "loop: engineering"'`
 
 To list all saved searches with their filters, or save that as an overview note:
 
 ```
-gonotes search -Fk search -c search
-gonotes search -s "All searches" -Fk search -c search
+gonotes search -Fk search -c id,title,search
+gonotes search -s "All searches" -Fk search -c id,title,search
 ```
 
 Each saved search gets a directory in `notes/by/search/`, named like its note, with
-symlinks to the matching notes. If the note contains the two marker lines, the results are also
-written between them; text outside the markers is never changed. Remove the
-markers to turn this off.
+symlinks to the matching notes. If the note contains the two marker lines, the
+results are also written between them; text outside the markers is never changed.
+Remove the markers to turn this off.
 
 Saving a search fills in its symlinks and results. After that they are updated by
 `rebuild` (which asks before changing notes), not by `new`. `gonotes search`

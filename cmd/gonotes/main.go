@@ -336,8 +336,6 @@ func runSearch(args []string, w io.Writer) error {
 	fs := flag.NewFlagSet("search", flag.ContinueOnError)
 
 	parsedQuery := gonotes.QueryFlags(fs)
-	var columnFlags stringSliceFlag
-	fs.Var(&columnFlags, "c", "show frontmatter fields as extra columns (repeatable or comma separated)")
 	save := fs.String("s", "", "save the search as a note with this title")
 	asMarkdown := fs.Bool("md", false, "print a markdown table")
 	asJSON := fs.Bool("json", false, "print JSON, including all frontmatter")
@@ -395,15 +393,13 @@ Flags:
 		return fmt.Errorf("cannot combine -s with -md, -json or -files")
 	}
 
-	columns := gonotes.ParseTags(strings.Join(columnFlags, ","))
-
 	baseDir, err := os.Getwd()
 	if err != nil {
 		return fmt.Errorf("get working directory: %w", err)
 	}
 
 	if saving {
-		note, err := gonotes.SaveSearch(baseDir, *save, query, columns)
+		note, err := gonotes.SaveSearch(baseDir, *save, query)
 		if err != nil {
 			return err
 		}
@@ -412,13 +408,14 @@ Flags:
 		return err
 	}
 
+	columns := query.Columns
 	var results []gonotes.SearchResult
 	var errs []gonotes.ScanError
 	if name := fs.Arg(0); name != "" {
 		var saved *gonotes.SavedSearch
 		saved, results, errs, err = gonotes.RunSavedSearch(baseDir, name)
 		if saved != nil && len(columns) == 0 {
-			columns = saved.Columns
+			columns = saved.Query.Columns
 		}
 	} else {
 		results, errs, err = gonotes.Search(baseDir, query)
@@ -426,6 +423,10 @@ Flags:
 	printScanErrors(errs)
 	if err != nil {
 		return err
+	}
+
+	if len(columns) == 0 {
+		columns = gonotes.DefaultColumns
 	}
 
 	switch {
@@ -453,16 +454,25 @@ func notePath(r gonotes.SearchResult) string {
 
 func writeTable(w io.Writer, results []gonotes.SearchResult, columns []string) error {
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	header := append([]string{"id", "title"}, columns...)
-	fmt.Fprintln(tw, strings.ToUpper(strings.Join(header, "\t")))
-	for _, r := range results {
-		cells := []string{r.ID, strings.Join(strings.Fields(r.Title), " ")}
-		for _, c := range columns {
-			cells = append(cells, r.Column(c))
-		}
-		fmt.Fprintln(tw, strings.Join(cells, "\t"))
+	fmt.Fprintln(tw, strings.ToUpper(strings.Join(columns, "\t")))
+	if err := writeTSV(tw, results, columns); err != nil {
+		return err
 	}
 	return tw.Flush()
+}
+
+// writeTSV writes one line per result with tab separated columns.
+func writeTSV(w io.Writer, results []gonotes.SearchResult, columns []string) error {
+	for _, r := range results {
+		cells := make([]string, len(columns))
+		for i, c := range columns {
+			cells[i] = r.Column(c)
+		}
+		if _, err := fmt.Fprintln(w, strings.Join(cells, "\t")); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func writeJSON(w io.Writer, results []gonotes.SearchResult) error {

@@ -15,12 +15,11 @@ import (
 	"unicode"
 )
 
-// Frontmatter keys that turn a note into a saved search.
-const (
-	searchKey        = "search"
-	searchColumnsKey = "search-columns"
-	searchFormatKey  = "search-format"
-)
+// searchKey is the frontmatter key that turns a note into a saved search.
+const searchKey = "search"
+
+// DefaultColumns are the columns shown for queries that don't set any.
+var DefaultColumns = []string{"id", "title"}
 
 // Marker lines delimiting the generated result block in a search note.
 const (
@@ -189,9 +188,12 @@ func (f Filter) Match(note *Note) bool {
 type Query struct {
 	Include []Filter
 	Exclude []Filter
+	// Columns are the fields to show: "id", "title" or any frontmatter key.
+	// If empty, DefaultColumns apply.
+	Columns []string
 }
 
-// QueryFlags defines the filter flags on fs. The returned function gives the
+// QueryFlags defines the filter and column flags on fs. The returned function gives the
 // resulting query and must be called after parsing.
 func QueryFlags(fs *flag.FlagSet) func() (Query, error) {
 	var q Query
@@ -214,6 +216,14 @@ func QueryFlags(fs *flag.FlagSet) func() (Query, error) {
 		excluding = true
 		return nil
 	})
+	fs.Func("c", "show only these `columns`: id, title or any frontmatter field (default id,title)", func(v string) error {
+		columns := ParseTags(v)
+		if len(columns) == 0 {
+			return errors.New("no columns given")
+		}
+		q.Columns = append(q.Columns, columns...)
+		return nil
+	})
 	return func() (Query, error) {
 		if excluding && len(q.Exclude) == 0 {
 			return Query{}, errors.New("-X must be followed by the filters to exclude, such as -X -T tag")
@@ -223,7 +233,7 @@ func QueryFlags(fs *flag.FlagSet) func() (Query, error) {
 }
 
 // ParseQuery parses a query written as command line flags, such as
-// `-T todo/item -t "some title" -X -T todo/hidden`.
+// `-T todo/item -t "some title" -X -T todo/hidden -c id,tags`.
 func ParseQuery(s string) (Query, error) {
 	args, err := splitArgs(s)
 	if err != nil {
@@ -296,7 +306,7 @@ func quoteArg(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'"'"'`) + "'"
 }
 
-// IsEmpty reports whether q has no conditions.
+// IsEmpty reports whether q has no filters.
 func (q Query) IsEmpty() bool {
 	return len(q.Include) == 0 && len(q.Exclude) == 0
 }
@@ -312,6 +322,9 @@ func (q Query) String() string {
 	}
 	for _, f := range q.Exclude {
 		terms = append(terms, f.String())
+	}
+	if len(q.Columns) > 0 {
+		terms = append(terms, "-c "+quoteArg(strings.Join(q.Columns, ",")))
 	}
 	return strings.Join(terms, " ")
 }
@@ -343,8 +356,6 @@ type SavedSearch struct {
 	NoteID   string
 	Filename string
 	Query    Query
-	Columns  []string
-	Format   string
 }
 
 // dirName returns the name of the symlink directory under notes/by/search/.
@@ -389,7 +400,7 @@ func RunSavedSearch(baseDir, name string) (*SavedSearch, []SearchResult, []ScanE
 
 // SaveSearch creates a note that defines a saved search, including its current
 // results and symlinks. Later changes are picked up by a rebuild.
-func SaveSearch(baseDir, title string, q Query, columns []string) (*Note, error) {
+func SaveSearch(baseDir, title string, q Query) (*Note, error) {
 	if slugify(title) == "" {
 		return nil, errors.New("save search: title must contain letters or digits")
 	}
@@ -405,11 +416,7 @@ func SaveSearch(baseDir, title string, q Query, columns []string) (*Note, error)
 		Title:            title,
 		ExtraFrontmatter: []FrontmatterField{{Key: searchKey, Value: q.String()}},
 	}
-	if len(columns) > 0 {
-		opts.ExtraFrontmatter = append(opts.ExtraFrontmatter,
-			FrontmatterField{Key: searchColumnsKey, Value: FormatTags(columns)})
-	}
-	block := MarkdownTable(searchFiles(files, q, ""), columns)
+	block := MarkdownTable(searchFiles(files, q, ""), q.Columns)
 	body := strings.NewReader("\n" + searchBlockBegin + "\n" + block + searchBlockEnd + "\n")
 	note, _, err := CreateNote(baseDir, body, opts, false)
 	if err != nil {
@@ -442,10 +449,7 @@ func UpdateSearchNotes(baseDir string, dryRun bool) ([]string, []ScanError, erro
 		}
 
 		results := searchFiles(files, s.Query, s.Filename)
-		block := MarkdownTable(results, s.Columns)
-		if s.Format == "list" {
-			block = MarkdownList(results, s.Columns)
-		}
+		block := MarkdownTable(results, s.Query.Columns)
 
 		// The raw file is edited, rather than the parsed note, to leave
 		// everything outside the block byte for byte intact.
@@ -560,17 +564,9 @@ func parseSavedSearch(note *Note) (SavedSearch, error) {
 	if q.IsEmpty() {
 		return SavedSearch{}, fmt.Errorf("empty %q query", searchKey)
 	}
-	columns, _ := note.Frontmatter.Get(searchColumnsKey)
-	format, _ := note.Frontmatter.Get(searchFormatKey)
-	format = cmp.Or(format, "table")
-	if format != "table" && format != "list" {
-		return SavedSearch{}, fmt.Errorf("invalid %s %q, want table or list", searchFormatKey, format)
-	}
 	return SavedSearch{
-		NoteID:  note.ID,
-		Query:   q,
-		Columns: ParseTags(columns),
-		Format:  format,
+		NoteID: note.ID,
+		Query:  q,
 	}, nil
 }
 
@@ -591,9 +587,15 @@ func compareIDs(a, b string) int {
 	return cmp.Or(strings.Compare(ma[1], mb[1]), cmp.Compare(na, nb))
 }
 
-// Column returns the frontmatter value for key on a single line.
-func (r SearchResult) Column(key string) string {
-	v, _ := r.Frontmatter.Get(key)
+// Column returns the value of a query column on a single line without tabs.
+func (r SearchResult) Column(name string) string {
+	switch name {
+	case "id":
+		return r.ID
+	case "title":
+		return oneLine(r.Title)
+	}
+	v, _ := r.Frontmatter.Get(name)
 	return oneLine(v)
 }
 
@@ -601,49 +603,31 @@ func oneLine(s string) string {
 	return strings.Join(strings.Fields(s), " ")
 }
 
-// MarkdownTable renders results as a markdown table with wiki-links.
+// MarkdownTable renders results as a markdown table, with IDs as wiki-links.
 func MarkdownTable(results []SearchResult, columns []string) string {
+	if len(columns) == 0 {
+		columns = DefaultColumns
+	}
 	var b strings.Builder
-	row := func(cells []string) {
-		for i, c := range cells {
-			cells[i] = strings.ReplaceAll(c, "|", `\|`)
+	row := func(cell func(column string) string) {
+		b.WriteString("|")
+		for _, c := range columns {
+			b.WriteString(" " + strings.ReplaceAll(cell(c), "|", `\|`) + " |")
 		}
-		b.WriteString("| " + strings.Join(cells, " | ") + " |\n")
+		b.WriteString("\n")
 	}
 
-	row(append([]string{"Note"}, columns...))
-	b.WriteString(strings.Repeat("|---", len(columns)+1) + "|\n")
+	row(func(column string) string { return column })
+	b.WriteString(strings.Repeat("|---", len(columns)) + "|\n")
 	for _, r := range results {
-		cells := []string{noteRef(r)}
-		for _, c := range columns {
-			cells = append(cells, r.Column(c))
-		}
-		row(cells)
-	}
-	return b.String()
-}
-
-// MarkdownList renders results as a markdown bullet list with wiki-links.
-func MarkdownList(results []SearchResult, columns []string) string {
-	var b strings.Builder
-	for _, r := range results {
-		b.WriteString("- " + noteRef(r))
-		var extra []string
-		for _, c := range columns {
-			if v := r.Column(c); v != "" {
-				extra = append(extra, c+": "+v)
+		row(func(column string) string {
+			if column == "id" {
+				return "[[" + r.ID + "]]"
 			}
-		}
-		if len(extra) > 0 {
-			b.WriteString(" (" + strings.Join(extra, "; ") + ")")
-		}
-		b.WriteByte('\n')
+			return r.Column(column)
+		})
 	}
 	return b.String()
-}
-
-func noteRef(r SearchResult) string {
-	return strings.TrimSpace("[[" + r.ID + "]] " + oneLine(r.Title))
 }
 
 // replaceSearchBlock replaces the text between the block markers in content.
