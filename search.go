@@ -226,6 +226,42 @@ type Query struct {
 	// "tags:" and a tag to show only the parts of tags below that tag.
 	// With List also "query". See VisibleColumns for the defaults.
 	Columns []string
+	// Sort orders the results. Results that are equal by it, or all if it is
+	// empty, have the newest ID first.
+	Sort []SortKey
+}
+
+// SortKey is a column to sort by, which doesn't have to be shown.
+type SortKey struct {
+	Column string
+	Desc   bool
+}
+
+// parseSortKey parses a column optionally followed by a direction, such as
+// "title" or "tags:todo/priority:desc".
+func parseSortKey(s string) (SortKey, error) {
+	column, desc := strings.CutSuffix(s, ":desc")
+	if !desc {
+		column = strings.TrimSuffix(s, ":asc")
+	}
+	tag, isTag := tagColumn(column)
+	switch {
+	case column == "" || strings.HasPrefix(column, "-"):
+		return SortKey{}, fmt.Errorf("invalid sort column %q", s)
+	case isTag && tag == "":
+		return SortKey{}, fmt.Errorf("missing tag in column %q, want for example tags:todo/topic", s)
+	case !isTag && strings.Contains(column, ":"):
+		return SortKey{}, fmt.Errorf("invalid sort direction in %q, want :asc or :desc", s)
+	}
+	return SortKey{Column: column, Desc: desc}, nil
+}
+
+// String returns k in the syntax accepted by parseSortKey.
+func (k SortKey) String() string {
+	if k.Desc {
+		return k.Column + ":desc"
+	}
+	return k.Column
 }
 
 // VisibleColumns returns the columns to show, which are the default ones if q
@@ -293,6 +329,21 @@ func QueryFlags(fs *flag.FlagSet) func() (Query, error) {
 			}
 		}
 		q.Columns = append(q.Columns, columns...)
+		fieldFilter = nil
+		return nil
+	})
+	fs.Func("s", "sort by these `columns`, which can be any that -c accepts, each optionally followed by :asc or :desc (date:desc,title)", func(v string) error {
+		columns := ParseTags(v)
+		if len(columns) == 0 {
+			return errors.New("no columns given")
+		}
+		for _, c := range columns {
+			key, err := parseSortKey(c)
+			if err != nil {
+				return err
+			}
+			q.Sort = append(q.Sort, key)
+		}
 		fieldFilter = nil
 		return nil
 	})
@@ -404,6 +455,13 @@ func (q Query) String() string {
 	if len(q.Columns) > 0 {
 		terms = append(terms, "-c "+quoteArg(strings.Join(q.Columns, ",")))
 	}
+	if len(q.Sort) > 0 {
+		keys := make([]string, len(q.Sort))
+		for i, k := range q.Sort {
+			keys[i] = k.String()
+		}
+		terms = append(terms, "-s "+quoteArg(strings.Join(keys, ",")))
+	}
 	return strings.Join(terms, " ")
 }
 
@@ -431,17 +489,40 @@ type SearchResult struct {
 }
 
 // Search returns the notes matching q, or the searches embedded in notes if q
-// lists those. The newest ID comes first.
+// lists those. The newest ID comes first, unless q sorts differently.
 func Search(baseDir string, q Query) ([]SearchResult, []ScanError, error) {
 	files, errs, err := readNoteFiles(filepath.Join(baseDir, "notes", "by", "id"))
 	if err != nil {
 		return nil, nil, fmt.Errorf("search: %w", err)
 	}
+	results, searchErrs := runQuery(files, q, "")
+	return results, append(errs, searchErrs...), nil
+}
+
+// runQuery returns the sorted results of q, leaving out the note in the file
+// named exclude unless q lists searches. When listing, invalid searches are
+// reported.
+func runQuery(files []noteFile, q Query, exclude string) ([]SearchResult, []ScanError) {
+	var results []SearchResult
+	var errs []ScanError
 	if q.List {
-		results, searchErrs := listSearches(files)
-		return results, append(errs, searchErrs...), nil
+		results, errs = listSearches(files)
+	} else {
+		results = searchFiles(files, q, exclude)
 	}
-	return searchFiles(files, q, ""), errs, nil
+	slices.SortStableFunc(results, func(a, b SearchResult) int {
+		for _, k := range q.Sort {
+			c := compareNatural(a.Column(k.Column), b.Column(k.Column))
+			if k.Desc {
+				c = -c
+			}
+			if c != 0 {
+				return c
+			}
+		}
+		return 0
+	})
+	return results, errs
 }
 
 // UpdateSearchNotes regenerates the results of all valid searches embedded in
@@ -468,12 +549,7 @@ func UpdateSearchNotes(baseDir string, dryRun bool) ([]string, error) {
 			return nil, fmt.Errorf("update search notes: %w", err)
 		}
 		content, err := replaceSearchResults(string(data), func(q Query) string {
-			var results []SearchResult
-			if q.List {
-				results, _ = listSearches(files)
-			} else {
-				results = searchFiles(files, q, nf.Filename)
-			}
+			results, _ := runQuery(files, q, nf.Filename)
 			return MarkdownTable(results, q.VisibleColumns())
 		})
 		if err != nil {
@@ -565,6 +641,39 @@ func searchFiles(files []noteFile, q Query, exclude string) []SearchResult {
 	}
 	sortResults(results)
 	return results
+}
+
+// compareNatural compares strings ignoring case, and with the numbers in them
+// compared by value: "p2" sorts before "p10". The empty string sorts first.
+func compareNatural(a, b string) int {
+	a, b = strings.ToLower(a), strings.ToLower(b)
+	for a != "" && b != "" {
+		numA, restA := cutNumber(a)
+		numB, restB := cutNumber(b)
+		if numA != "" && numB != "" {
+			numA, numB = strings.TrimLeft(numA, "0"), strings.TrimLeft(numB, "0")
+			// Without leading zeros, a longer number is a larger one.
+			if c := cmp.Or(cmp.Compare(len(numA), len(numB)), strings.Compare(numA, numB)); c != 0 {
+				return c
+			}
+			a, b = restA, restB
+			continue
+		}
+		if a[0] != b[0] {
+			return cmp.Compare(a[0], b[0])
+		}
+		a, b = a[1:], b[1:]
+	}
+	return cmp.Compare(len(a), len(b))
+}
+
+// cutNumber splits s after the digits it starts with, if any.
+func cutNumber(s string) (number, rest string) {
+	i := 0
+	for i < len(s) && s[i] >= '0' && s[i] <= '9' {
+		i++
+	}
+	return s[:i], s[i:]
 }
 
 // compareIDs orders note IDs by date and then numerically by sequence number.

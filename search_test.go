@@ -71,6 +71,15 @@ func TestParseQuery(t *testing.T) {
 		{in: "-c ,", wantErr: true},
 		{in: "-c id,tags:todo/topic", want: Query{Columns: []string{"id", "tags:todo/topic"}}},
 		{in: "-c tags:", wantErr: true},
+		{in: "-T a -s tags:todo/priority,date:desc -s title:asc,tags:desc", want: Query{
+			Include: []Filter{{Field: FieldTag, Values: []string{"a"}}},
+			Sort:    []SortKey{{Column: "tags:todo/priority"}, {Column: "date", Desc: true}, {Column: "title"}, {Column: "tags", Desc: true}},
+		}},
+		{in: "-s ,", wantErr: true},
+		{in: "-s :desc", wantErr: true},
+		{in: "-s date:dsc", wantErr: true},
+		{in: "-s tags:", wantErr: true},
+		{in: "-s -T a", wantErr: true},
 		{in: "-c tags:/", wantErr: true},
 		{in: "-l -c id,query", want: Query{List: true, Columns: []string{"id", "query"}}},
 		{in: "-l -T a", wantErr: true},
@@ -378,6 +387,82 @@ func TestSearchBlockLinksAreIgnored(t *testing.T) {
 	}
 	if diff := cmp.Diff([]string{"a", "c"}, note.InternalLinks); diff != "" {
 		t.Errorf("InternalLinks mismatch (-want +got):\n%s", diff)
+	}
+}
+
+func TestCompareNatural(t *testing.T) {
+	// Each sorts before the next.
+	ordered := []string{"", "2", "10", "20260328-2", "20260328-10", "a10", "p", "P2", "p2a", "p10", "p10-1", "q"}
+	for i, a := range ordered {
+		for j, b := range ordered {
+			if got, want := compareNatural(a, b), cmpInt(i, j); got != want {
+				t.Errorf("compareNatural(%q, %q) = %d, want %d", a, b, got, want)
+			}
+		}
+	}
+	if got := compareNatural("P02", "p2"); got != 0 {
+		t.Errorf("compareNatural(P02, p2) = %d, want 0", got)
+	}
+}
+
+func cmpInt(a, b int) int {
+	switch {
+	case a < b:
+		return -1
+	case a > b:
+		return 1
+	}
+	return 0
+}
+
+func TestSearchSort(t *testing.T) {
+	baseDir := t.TempDir()
+	idDir := filepath.Join(baseDir, "notes", "by", "id")
+	for name, content := range map[string]string{
+		"20260101-1.md": "---\ntitle: b\ntags: x, prio/p10\n---\n",
+		"20260101-2.md": "---\ntitle: C\ntags: x, prio/p2\n---\n",
+		"20260101-3.md": "---\ntitle: a\ntags: x, prio/p2\n---\n",
+		"20260101-4.md": "---\ntitle: d\ntags: x\n---\n",
+		"20260102-1.md": "---\ntitle: Board\n---\n<!-- search:begin -T x -c title -s title -->\n" + searchBlockEnd + "\n",
+	} {
+		writeTestNote(t, idDir, name, content)
+	}
+	tests := []struct{ query, want string }{
+		{"-T x", "d a C b"},
+		{"-T x -s title", "a b C d"},
+		{"-T x -s title:desc", "d C b a"},
+		{"-T x -s tags:prio", "d a C b"}, // empty first, ties newest first
+		{"-T x -s tags:prio:desc", "b a C d"},
+		{"-T x -s tags:prio,title:desc", "d C a b"},
+		{"-T x -s id:asc", "b C a d"},
+	}
+	for _, tt := range tests {
+		q, err := ParseQuery(tt.query)
+		if err != nil {
+			t.Fatalf("ParseQuery(%q) err = %v", tt.query, err)
+		}
+		results, _, err := Search(baseDir, q)
+		if err != nil {
+			t.Fatalf("Search(%q) err = %v", tt.query, err)
+		}
+		var titles []string
+		for _, r := range results {
+			titles = append(titles, r.Title)
+		}
+		if got := strings.Join(titles, " "); got != tt.want {
+			t.Errorf("Search(%q) = %q, want %q", tt.query, got, tt.want)
+		}
+	}
+
+	if _, err := UpdateSearchNotes(baseDir, false); err != nil {
+		t.Fatalf("UpdateSearchNotes() err = %v", err)
+	}
+	data, err := os.ReadFile(filepath.Join(idDir, "20260102-1.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "| a |\n| b |\n| C |\n| d |\n"; !strings.Contains(string(data), want) {
+		t.Errorf("note = %q, want substring %q", data, want)
 	}
 }
 

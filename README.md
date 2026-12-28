@@ -119,7 +119,7 @@ superzettel rebuild -r     # interactive prompts
 superzettel rebuild -r -y  # skip prompts
 ```
 
-**search** lists matching notes, newest first:
+**search** lists matching notes, newest first unless sorted with `-s`:
 
 ```
 superzettel search -T todo/item -T todo/status/doing,todo/status/new -X -T todo/hidden
@@ -181,6 +181,18 @@ For a note tagged `todo/topic/study`, the column `tags:todo/topic` is titled `to
 and shows `study`. Several matching tags are separated by commas, and the column is
 empty if there are none.
 
+`-s` sorts by one or more columns, each optionally followed by `:asc` (the default)
+or `:desc`:
+
+```
+superzettel search -T todo/item -s tags:todo/priority,date:desc
+```
+
+It accepts the same columns as `-c`, also ones that aren't shown. Later columns
+decide between results that are equal by the earlier ones, and after that the newest
+comes first. Case is ignored, numbers are compared by value (`p2` comes before
+`p10`), and empty values come first, or last with `:desc`.
+
 ### Searches in notes
 
 To embed a search in a note, add these two lines to its body and run `rebuild`:
@@ -190,7 +202,7 @@ To embed a search in a note, add these two lines to its body and run `rebuild`:
 <!-- search:end -->
 ```
 
-The first line takes filters and columns, written exactly as on the command line.
+The first line takes filters, columns and sorting, written exactly as on the command line.
 The results are written between the two lines as a markdown table, leaving out the
 note itself. Text outside them is never changed. A note can have several searches.
 
@@ -205,8 +217,8 @@ To update the results and print a note:
 superzettel rebuild -y && cat notes/by/id/20260328-2-*.md
 ```
 
-`-l` lists the embedded searches instead of notes. It works with `-c` and the output
-flags, but not with filters. The columns are `id`, `title` and `query` by default,
+`-l` lists the embedded searches instead of notes. It works with `-c`, `-s` and the
+output flags, but not with filters. The columns are `id`, `title` and `query` by default,
 and any frontmatter field of the note can be shown too:
 
 ```

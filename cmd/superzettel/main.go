@@ -359,6 +359,7 @@ left out. For alternatives within one filter, use commas or, in a regex, "|".
   superzettel search -T bookmark -X -t draft -T archive
   superzettel search -T bookmark -d 2026-03..2026-05
   superzettel search -Fk status -Fv '^(new|doing)$'
+  superzettel search -T todo/item -s tags:todo/priority,date:desc
 
 Flags:
 `)
