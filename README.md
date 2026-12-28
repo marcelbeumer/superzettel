@@ -8,13 +8,6 @@ A zettelkasten-like note-taking system backed by plain markdown files and symlin
 go install github.com/marcelbeumer/superzettel/cmd/superzettel@latest
 ```
 
-The name is long to avoid clashes with other tools. For daily use, consider an
-alias in your shell configuration:
-
-```
-alias sz=superzettel
-```
-
 ## Note format
 
 Notes are markdown files with optional YAML frontmatter. No fields are mandatory.
