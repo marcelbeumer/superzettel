@@ -43,16 +43,16 @@ func TestRebuildSymlinksCreatesBacklinks(t *testing.T) {
 			if _, err := os.Stat(path); err != nil {
 				t.Errorf("symlink does not resolve: %v", err)
 			}
-			id := filepath.Base(filepath.Dir(path))
-			got[id] = append(got[id], name)
+			dir := filepath.Base(filepath.Dir(path))
+			got[dir] = append(got[dir], name)
 		}
 		return got
 	}
 
 	want := map[string][]string{
-		"20260101-1": {"20260101-2-twice.md", "20260101-3-slug.md"},
-		"20260101-2": {"20260101-3-slug.md"},
-		"20260101-3": {"20260101-10-search.md"},
+		"20260101-1-target": {"20260101-2-twice.md", "20260101-3-slug.md"},
+		"20260101-2-twice":  {"20260101-3-slug.md"},
+		"20260101-3-slug":   {"20260101-10-search.md"},
 	}
 	if diff := cmp.Diff(want, rebuild()); diff != "" {
 		t.Errorf("backlinks mismatch (-want +got):\n%s", diff)
@@ -61,8 +61,8 @@ func TestRebuildSymlinksCreatesBacklinks(t *testing.T) {
 	// Removed links disappear on the next rebuild.
 	writeTestNote(t, idDir, "20260101-3-slug.md", "no links")
 	want = map[string][]string{
-		"20260101-1": {"20260101-2-twice.md"},
-		"20260101-3": {"20260101-10-search.md"},
+		"20260101-1-target": {"20260101-2-twice.md"},
+		"20260101-3-slug":   {"20260101-10-search.md"},
 	}
 	if diff := cmp.Diff(want, rebuild()); diff != "" {
 		t.Errorf("backlinks after edit mismatch (-want +got):\n%s", diff)

@@ -20,16 +20,16 @@ func linkTargetID(target string) string {
 }
 
 // rebuildBacklinks recreates notes/by/link/, which has a directory for every
-// linked note with symlinks to the notes that link to it.
+// linked note, named like its file, with symlinks to the notes that link to it.
 func rebuildBacklinks(baseDir string, files []noteFile) error {
 	root := filepath.Join("notes", "by", "link")
 	if err := os.RemoveAll(filepath.Join(baseDir, root)); err != nil {
 		return fmt.Errorf("rebuild backlinks: %w", err)
 	}
 
-	ids := make(map[string]struct{}, len(files))
+	dirs := make(map[string]string, len(files)) // by note ID
 	for i := range files {
-		ids[files[i].ID] = struct{}{}
+		dirs[files[i].ID] = strings.TrimSuffix(files[i].Filename, ".md")
 	}
 
 	var plan Plan
@@ -38,7 +38,8 @@ func rebuildBacklinks(baseDir string, files []noteFile) error {
 		seen := map[string]struct{}{nf.ID: {}} // a note is no backlink of itself
 		for _, target := range nf.InternalLinks {
 			id := linkTargetID(target)
-			if _, ok := ids[id]; !ok {
+			dir, ok := dirs[id]
+			if !ok {
 				continue
 			}
 			if _, ok := seen[id]; ok {
@@ -53,7 +54,7 @@ func rebuildBacklinks(baseDir string, files []noteFile) error {
 			}
 			seen[id] = struct{}{}
 			plan.Links = append(plan.Links, Link{
-				Path:   filepath.Join(root, id, nf.Filename),
+				Path:   filepath.Join(root, dir, nf.Filename),
 				Target: filepath.Join("..", "..", "id", nf.Filename),
 			})
 		}
