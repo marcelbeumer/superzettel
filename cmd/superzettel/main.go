@@ -13,10 +13,10 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"github.com/marcelbeumer/gonotes"
+	"github.com/marcelbeumer/superzettel"
 )
 
-const usage = `Usage: gonotes <command> [flags]
+const usage = `Usage: superzettel <command> [flags]
 
 Commands:
   new        Create a new note
@@ -81,7 +81,7 @@ func runNew(args []string) error {
 	dryRun := fs.Bool("n", false, "dry run: print prepared note and plan, don't write")
 
 	fs.Usage = func() {
-		fmt.Fprintf(os.Stderr, `Usage: gonotes new [flags] [-]
+		fmt.Fprintf(os.Stderr, `Usage: superzettel new [flags] [-]
 
 Create a new note. Writes the note to notes/by/id/ and creates symlinks
 under notes/by/tags/.
@@ -109,11 +109,11 @@ Flags:
 
 	allTags := make([]string, 0)
 	for _, t := range tags {
-		allTags = append(allTags, gonotes.ParseTags(t)...)
+		allTags = append(allTags, superzettel.ParseTags(t)...)
 	}
-	extraFM := make([]gonotes.FrontmatterField, len(extraKeys))
+	extraFM := make([]superzettel.FrontmatterField, len(extraKeys))
 	for i := range extraKeys {
-		extraFM[i] = gonotes.FrontmatterField{Key: extraKeys[i], Value: extraValues[i]}
+		extraFM[i] = superzettel.FrontmatterField{Key: extraKeys[i], Value: extraValues[i]}
 	}
 
 	var r io.Reader
@@ -136,7 +136,7 @@ Flags:
 		}
 	})
 
-	opts := gonotes.PrepareOptions{
+	opts := superzettel.PrepareOptions{
 		Tags:             allTags,
 		ExtraFrontmatter: extraFM,
 	}
@@ -149,12 +149,12 @@ Flags:
 		return fmt.Errorf("get working directory: %w", err)
 	}
 
-	note, plan, err := gonotes.CreateNote(baseDir, r, opts, *dryRun)
+	note, plan, err := superzettel.CreateNote(baseDir, r, opts, *dryRun)
 	if err != nil {
 		return err
 	}
 
-	filename := gonotes.NoteFilename(note.ID, note.Slug)
+	filename := superzettel.NoteFilename(note.ID, note.Slug)
 	writePath := filepath.Join("notes", "by", "id", filename)
 
 	if *dryRun {
@@ -175,7 +175,7 @@ func runFolder(args []string) error {
 	title := fs.String("t", "", "set title (optional)")
 
 	fs.Usage = func() {
-		fmt.Fprintf(os.Stderr, `Usage: gonotes folder [flags]
+		fmt.Fprintf(os.Stderr, `Usage: superzettel folder [flags]
 
 Create a new folder under files/ for file storage. The folder name follows
 the same ID format as notes: yyyymmdd-N-slug.
@@ -194,7 +194,7 @@ Flags:
 		return fmt.Errorf("get working directory: %w", err)
 	}
 
-	path, err := gonotes.CreateFolder(baseDir, *title, time.Now)
+	path, err := superzettel.CreateFolder(baseDir, *title, time.Now)
 	if err != nil {
 		return err
 	}
@@ -209,7 +209,7 @@ func runRebuild(args []string) error {
 	confirm := fs.Bool("y", false, "skip confirmation prompts")
 
 	fs.Usage = func() {
-		fmt.Fprintf(os.Stderr, `Usage: gonotes rebuild [-y] [-r]
+		fmt.Fprintf(os.Stderr, `Usage: superzettel rebuild [-y] [-r]
 
 Scan notes/by/id/, report broken links and filename mismatches,
 rename files, and rebuild symlink structures.
@@ -237,7 +237,7 @@ Flags:
 
 	idDir := filepath.Join(baseDir, "notes", "by", "id")
 
-	report, err := gonotes.ScanNotes(baseDir)
+	report, err := superzettel.ScanNotes(baseDir)
 	if err != nil {
 		return err
 	}
@@ -248,7 +248,7 @@ Flags:
 		if !*confirm && !promptYN("Perform renames?") {
 			fmt.Fprintln(os.Stderr, "Skipping renames.")
 		} else {
-			if err := gonotes.ExecuteRenames(idDir, report.Renames); err != nil {
+			if err := superzettel.ExecuteRenames(idDir, report.Renames); err != nil {
 				return err
 			}
 			fmt.Fprintf(os.Stderr, "Renamed %d file(s).\n", len(report.Renames))
@@ -264,7 +264,7 @@ Flags:
 		return nil
 	}
 
-	if err := gonotes.RebuildSymlinks(baseDir); err != nil {
+	if err := superzettel.RebuildSymlinks(baseDir); err != nil {
 		return err
 	}
 	fmt.Fprintln(os.Stderr, "Symlinks rebuilt.")
@@ -273,7 +273,7 @@ Flags:
 }
 
 func runReverseRebuild(baseDir string, confirm bool) error {
-	report, err := gonotes.ReverseRebuild(baseDir)
+	report, err := superzettel.ReverseRebuild(baseDir)
 	if err != nil {
 		return err
 	}
@@ -289,7 +289,7 @@ func runReverseRebuild(baseDir string, confirm bool) error {
 		return nil
 	}
 
-	if err := gonotes.ExecuteReverseRebuild(baseDir, report.Changes); err != nil {
+	if err := superzettel.ExecuteReverseRebuild(baseDir, report.Changes); err != nil {
 		return err
 	}
 	fmt.Fprintf(os.Stderr, "Updated %d note(s).\n", len(report.Changes))
@@ -300,7 +300,7 @@ func runReverseRebuild(baseDir string, confirm bool) error {
 // updateSearchNotes refreshes the generated result blocks of search notes,
 // asking first unless confirm is set.
 func updateSearchNotes(baseDir string, confirm bool) error {
-	stale, errs, err := gonotes.UpdateSearchNotes(baseDir, true)
+	stale, errs, err := superzettel.UpdateSearchNotes(baseDir, true)
 	if err != nil {
 		return err
 	}
@@ -318,7 +318,7 @@ func updateSearchNotes(baseDir string, confirm bool) error {
 		return nil
 	}
 
-	updated, _, err := gonotes.UpdateSearchNotes(baseDir, false)
+	updated, _, err := superzettel.UpdateSearchNotes(baseDir, false)
 	if err != nil {
 		return err
 	}
@@ -326,7 +326,7 @@ func updateSearchNotes(baseDir string, confirm bool) error {
 	return nil
 }
 
-func printScanErrors(errs []gonotes.ScanError) {
+func printScanErrors(errs []superzettel.ScanError) {
 	for _, e := range errs {
 		fmt.Fprintf(os.Stderr, "warning: %s: %s\n", e.Filename, e.Message)
 	}
@@ -335,7 +335,7 @@ func printScanErrors(errs []gonotes.ScanError) {
 func runSearch(args []string, w io.Writer) error {
 	fs := flag.NewFlagSet("search", flag.ContinueOnError)
 
-	parsedQuery := gonotes.QueryFlags(fs)
+	parsedQuery := superzettel.QueryFlags(fs)
 	save := fs.String("s", "", "save the search as a note with this title")
 	asMarkdown := fs.Bool("md", false, "print a markdown table")
 	asJSON := fs.Bool("json", false, "print JSON, including all frontmatter")
@@ -343,7 +343,7 @@ func runSearch(args []string, w io.Writer) error {
 	asFiles := fs.Bool("files", false, "print only file paths, one per line")
 
 	fs.Usage = func() {
-		fmt.Fprint(os.Stderr, `Usage: gonotes search [flags] [name]
+		fmt.Fprint(os.Stderr, `Usage: superzettel search [flags] [name]
 
 Search notes, or run the saved search with the given name or ID.
 
@@ -351,10 +351,10 @@ The filters -T, -t, -d, -i, -L and -Fk can be repeated and combined. All must
 match. Filters after -X exclude notes instead: a note matching any of them is
 left out. For alternatives within one filter, use commas or, in a regex, "|".
 
-  gonotes search -T todo/item -T todo/status/doing,todo/status/new -X -T todo/hidden
-  gonotes search -T bookmark -X -t draft -T archive
-  gonotes search -T bookmark -d 2026-03..2026-05
-  gonotes search -Fk status -Fv '^(new|doing)$'
+  superzettel search -T todo/item -T todo/status/doing,todo/status/new -X -T todo/hidden
+  superzettel search -T bookmark -X -t draft -T archive
+  superzettel search -T bookmark -d 2026-03..2026-05
+  superzettel search -Fk status -Fv '^(new|doing)$'
 
 Flags:
 `)
@@ -401,26 +401,26 @@ Flags:
 	}
 
 	if saving {
-		note, err := gonotes.SaveSearch(baseDir, *save, query)
+		note, err := superzettel.SaveSearch(baseDir, *save, query)
 		if err != nil {
 			return err
 		}
-		filename := gonotes.NoteFilename(note.ID, note.Slug)
+		filename := superzettel.NoteFilename(note.ID, note.Slug)
 		_, err = fmt.Fprintln(w, filepath.Join(baseDir, "notes", "by", "id", filename))
 		return err
 	}
 
 	columns := query.Columns
-	var results []gonotes.SearchResult
-	var errs []gonotes.ScanError
+	var results []superzettel.SearchResult
+	var errs []superzettel.ScanError
 	if len(names) == 1 {
-		var saved *gonotes.SavedSearch
-		saved, results, errs, err = gonotes.RunSavedSearch(baseDir, names[0])
+		var saved *superzettel.SavedSearch
+		saved, results, errs, err = superzettel.RunSavedSearch(baseDir, names[0])
 		if saved != nil && len(columns) == 0 {
 			columns = saved.Query.Columns
 		}
 	} else {
-		results, errs, err = gonotes.Search(baseDir, query)
+		results, errs, err = superzettel.Search(baseDir, query)
 	}
 	printScanErrors(errs)
 	if err != nil {
@@ -428,7 +428,7 @@ Flags:
 	}
 
 	if len(columns) == 0 {
-		columns = gonotes.DefaultColumns
+		columns = superzettel.DefaultColumns
 	}
 
 	switch {
@@ -444,7 +444,7 @@ Flags:
 		}
 		return nil
 	case *asMarkdown:
-		_, err := fmt.Fprint(w, gonotes.MarkdownTable(results, columns))
+		_, err := fmt.Fprint(w, superzettel.MarkdownTable(results, columns))
 		return err
 	default:
 		return writeTable(w, results, columns)
@@ -452,7 +452,7 @@ Flags:
 }
 
 // notePath returns the path of a result relative to the working directory.
-func notePath(r gonotes.SearchResult) string {
+func notePath(r superzettel.SearchResult) string {
 	return filepath.Join("notes", "by", "id", r.Filename)
 }
 
@@ -472,7 +472,7 @@ func parseInterspersed(fs *flag.FlagSet, args []string) ([]string, error) {
 	}
 }
 
-func writeTable(w io.Writer, results []gonotes.SearchResult, columns []string) error {
+func writeTable(w io.Writer, results []superzettel.SearchResult, columns []string) error {
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
 	fmt.Fprintln(tw, strings.ToUpper(strings.Join(columns, "\t")))
 	if err := writeTSV(tw, results, columns); err != nil {
@@ -482,7 +482,7 @@ func writeTable(w io.Writer, results []gonotes.SearchResult, columns []string) e
 }
 
 // writeTSV writes one line per result with tab separated columns.
-func writeTSV(w io.Writer, results []gonotes.SearchResult, columns []string) error {
+func writeTSV(w io.Writer, results []superzettel.SearchResult, columns []string) error {
 	for _, r := range results {
 		cells := make([]string, len(columns))
 		for i, c := range columns {
@@ -495,7 +495,7 @@ func writeTSV(w io.Writer, results []gonotes.SearchResult, columns []string) err
 	return nil
 }
 
-func writeJSON(w io.Writer, results []gonotes.SearchResult) error {
+func writeJSON(w io.Writer, results []superzettel.SearchResult) error {
 	type item struct {
 		ID          string         `json:"id"`
 		Title       string         `json:"title"`

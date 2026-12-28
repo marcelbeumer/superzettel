@@ -1,4 +1,4 @@
-package gonotes
+package superzettel
 
 import (
 	"bytes"

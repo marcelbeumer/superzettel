@@ -1,4 +1,4 @@
-package gonotes
+package superzettel
 
 import (
 	"os"
@@ -85,7 +85,7 @@ func TestNextID(t *testing.T) {
 }
 
 func TestNextIDNonExistentDir(t *testing.T) {
-	got, err := NextID("/tmp/gonotes-test-nonexistent-dir-12345", testTime)
+	got, err := NextID("/tmp/superzettel-test-nonexistent-dir-12345", testTime)
 	if err != nil {
 		t.Fatalf("NextID() err = %q", err)
 	}
@@ -213,7 +213,7 @@ func TestMaxNumFromDir(t *testing.T) {
 }
 
 func TestMaxNumFromDirNonExistent(t *testing.T) {
-	got, err := MaxNumFromDir("/tmp/gonotes-test-nonexistent-maxnum-12345", testTime)
+	got, err := MaxNumFromDir("/tmp/superzettel-test-nonexistent-maxnum-12345", testTime)
 	if err != nil {
 		t.Fatalf("MaxNumFromDir() err = %q", err)
 	}

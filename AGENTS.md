@@ -12,8 +12,8 @@ Read the README.md for details.
 
 There is no Makefile. Just use standard go commands.
 
-- Run: `go run ./cmd/gonotes`
-- Build: `go build ./cmd/gonotes`
+- Run: `go run ./cmd/superzettel`
+- Build: `go build ./cmd/superzettel`
 - Test: `go test -v -p 1 ./...`
 - Vet: `go vet ./...`
 - Format: use gofumpt.

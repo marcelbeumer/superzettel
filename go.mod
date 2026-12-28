@@ -1,4 +1,4 @@
-module github.com/marcelbeumer/gonotes
+module github.com/marcelbeumer/superzettel
 
 go 1.25
 

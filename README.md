@@ -1,6 +1,19 @@
-# gonotes
+# superzettel
 
 A zettelkasten-like note-taking system backed by plain markdown files and symlinks.
+
+## Install
+
+```
+go install github.com/marcelbeumer/superzettel/cmd/superzettel@latest
+```
+
+The name is long to avoid clashes with other tools. For daily use, consider an
+alias in your shell configuration:
+
+```
+alias sz=superzettel
+```
 
 ## Note format
 
@@ -55,7 +68,7 @@ files/20260403-1-contract-pdfs/doc2.pdf
 ## Usage
 
 ```
-gonotes <command> [flags]
+superzettel <command> [flags]
 
 Commands:
   new        Create a new note
@@ -68,12 +81,12 @@ Commands:
 **new** creates a note, writes it to `notes/by/id/`, and sets up symlinks:
 
 ```
-gonotes new -t "My Note" -T programming/go -T tools
-gonotes new -f draft.md
-cat draft.md | gonotes new -                          # read note from stdin
-gonotes new -t "My Note" -T 'programming/go tools'    # space-separated tags
-gonotes new -Fk href -Fv 'https://example.com' -Fk author -Fv 'Alice'
-gonotes new -n                                        # dry run
+superzettel new -t "My Note" -T programming/go -T tools
+superzettel new -f draft.md
+cat draft.md | superzettel new -                          # read note from stdin
+superzettel new -t "My Note" -T 'programming/go tools'    # space-separated tags
+superzettel new -Fk href -Fv 'https://example.com' -Fk author -Fv 'Alice'
+superzettel new -n                                        # dry run
 ```
 
 Flags: `-t` title, `-T` add tags (repeatable, comma or space separated),
@@ -88,8 +101,8 @@ appended (duplicates are removed). Tags can be comma- or space-separated:
 name follows the same ID format as notes (`yyyymmdd-N-slug`):
 
 ```
-gonotes folder -t "Contract PDFs"  # creates files/20260403-1-contract-pdfs/
-gonotes folder                     # creates files/20260403-1/
+superzettel folder -t "Contract PDFs"  # creates files/20260403-1-contract-pdfs/
+superzettel folder                     # creates files/20260403-1/
 ```
 
 Files can be referenced from notes using wiki-links:
@@ -103,36 +116,36 @@ renames files, and rebuilds all symlinks. Link targets are checked against both
 note IDs and files under `files/`:
 
 ```
-gonotes rebuild     # interactive prompts
-gonotes rebuild -y  # skip prompts
+superzettel rebuild     # interactive prompts
+superzettel rebuild -y  # skip prompts
 ```
 
 With `-r`, scan tags from the symlink structure and update note frontmatter to
 match:
 
 ```
-gonotes rebuild -r     # interactive prompts
-gonotes rebuild -r -y  # skip prompts
+superzettel rebuild -r     # interactive prompts
+superzettel rebuild -r -y  # skip prompts
 ```
 
 **search** lists matching notes, newest first:
 
 ```
-gonotes search -T todo/item -T todo/status/doing,todo/status/new -X -T todo/hidden
-gonotes search -t '^loop|engineering'     # title (regex)
-gonotes search -d 2026-03                 # date: a year, month or day
-gonotes search -d 2026-03..2026-05        # date range
-gonotes search -i 202603                  # ID, or the start of one
-gonotes search -L 20260328-1              # notes linking to 20260328-1 (backlinks)
-gonotes search -Fk href                   # notes that have a href field
-gonotes search -Fk status -Fv 'new|doing' # value of a field (regex)
-gonotes search -T bookmark -X -t draft -T archive
-gonotes search -T bookmark -c title,href  # choose the columns
-gonotes search -T bookmark -md            # markdown table
-gonotes search -T bookmark -json          # JSON with all frontmatter
-gonotes search -T bookmark -tsv           # tab separated without header, for pipes
-gonotes search -T bookmark -files         # only file paths, one per line
-gonotes search                            # all notes
+superzettel search -T todo/item -T todo/status/doing,todo/status/new -X -T todo/hidden
+superzettel search -t '^loop|engineering'     # title (regex)
+superzettel search -d 2026-03                 # date: a year, month or day
+superzettel search -d 2026-03..2026-05        # date range
+superzettel search -i 202603                  # ID, or the start of one
+superzettel search -L 20260328-1              # notes linking to 20260328-1 (backlinks)
+superzettel search -Fk href                   # notes that have a href field
+superzettel search -Fk status -Fv 'new|doing' # value of a field (regex)
+superzettel search -T bookmark -X -t draft -T archive
+superzettel search -T bookmark -c title,href  # choose the columns
+superzettel search -T bookmark -md            # markdown table
+superzettel search -T bookmark -json          # JSON with all frontmatter
+superzettel search -T bookmark -tsv           # tab separated without header, for pipes
+superzettel search -T bookmark -files         # only file paths, one per line
+superzettel search                            # all notes
 ```
 
 | Filter | Matches |
@@ -163,8 +176,8 @@ field. The default is `id,title`. Together with `-tsv` this works well with tool
 like `cut` and `fzf`:
 
 ```
-gonotes search -Fk href -c href -tsv      # just the URLs
-gonotes search -c id,title,href -tsv | fzf
+superzettel search -Fk href -c href -tsv      # just the URLs
+superzettel search -c id,title,href -tsv | fzf
 ```
 
 ### Saved searches
@@ -172,10 +185,10 @@ gonotes search -c id,title,href -tsv | fzf
 `-s` saves a search as a note, which can then be run by name:
 
 ```
-gonotes search -s "Todo board" -T todo/item -T todo/status/doing,todo/status/new -c id,title,tags
-gonotes search todo-board
-gonotes search todo-board -json
-gonotes search 20260328-2                 # by ID
+superzettel search -s "Todo board" -T todo/item -T todo/status/doing,todo/status/new -c id,title,tags
+superzettel search todo-board
+superzettel search todo-board -json
+superzettel search 20260328-2                 # by ID
 ```
 
 The name is the slug of the note title. If several searches share a name, use the
@@ -201,8 +214,8 @@ or ` #`, YAML needs quotes around the whole line too:
 To list all saved searches with their filters, or save that as an overview note:
 
 ```
-gonotes search -Fk search -c id,title,search
-gonotes search -s "All searches" -Fk search -c id,title,search
+superzettel search -Fk search -c id,title,search
+superzettel search -s "All searches" -Fk search -c id,title,search
 ```
 
 Each saved search gets a directory in `notes/by/search/`, named like its note, with
@@ -211,5 +224,5 @@ results are also written between them; text outside the markers is never changed
 Remove the markers to turn this off.
 
 Saving a search fills in its symlinks and results. After that they are updated by
-`rebuild` (which asks before changing notes), not by `new`. `gonotes search`
+`rebuild` (which asks before changing notes), not by `new`. `superzettel search`
 itself always reads the notes directly, so its output is never outdated.
